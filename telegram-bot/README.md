@@ -165,6 +165,7 @@ Health-эндпоинты для Coolify:
 - **Интеграция с боевым сайтом (переключено 22.12.2026):**
   - `SITE_BASE_URL=https://do-cu.me`
   - `SITE_API_BASE_URL=https://do-cu.me/api/v1` (WordPress REST namespace `docu/v1`, маршрут `/api/v1/orders/{token}`)
+  - **Хостинг и стек `do-cu.me` (проверено 22.12.2026):** перенесён с GitHub Pages на **Hosting Ukraine (`ukraine.com.ua`, UA, `AS200000`)**, DNS `ns13.inhostedns.com` / `ns23.inhostedns.net` / `ns33.inhostedns.org`, веб-сервер `nginx` + **WordPress** (`wp-json`).
   - `SITE_API_KEY` и `SITE_WEBHOOK_SECRET` синхронизированы с `https://do-cu.me` через секреты Coolify.
 - **Временный прототип витрины `site-v2`:** сервис `docume-site-v2` (`https://docu-v2.mk-group.duckdns.org`) **остановлен 22.12.2026** после переключения бота на `https://do-cu.me/`. Исходники, тесты (`14/14`), юридические страницы (`/offer`, `/privacy`, `/terms`), Docker-образ и том данных сохранены в архиве — см. [site-v2/README.md](../site-v2/README.md).
 - **Готовые публичные URL:**
