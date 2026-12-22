@@ -1,2 +1,14 @@
 # Source PDFs (preview PNGs are generated into assets/)
 *.pdf
+
+# OS / ExFAT metadata
+.DS_Store
+._*
+
+# Secrets and local runtime state
+.env
+.env.*
+!.env.example
+node_modules/
+telegram-bot/data/
+site-v2/data/

@@ -1,0 +1,149 @@
+{
+  "bot_base_url": "https://docu.mk-group.duckdns.org",
+  "auth": {
+    "preferred": {
+      "header_1": "X-Webhook-Timestamp: <unix_seconds>",
+      "header_2": "X-Webhook-Signature: <hex(HMAC_SHA256(SITE_WEBHOOK_SECRET, timestamp + '.' + rawBody))>",
+      "max_clock_skew_seconds": 300
+    },
+    "fallback": {
+      "header": "Authorization: Bearer <SITE_WEBHOOK_SECRET>"
+    }
+  },
+  "endpoints": {
+    "health_ready": {
+      "method": "GET",
+      "url": "https://docu.mk-group.duckdns.org/api/health/ready",
+      "response_200": {
+        "ok": true,
+        "telegramConfigured": true,
+        "managerGroupConfigured": true,
+        "siteWebhookConfigured": true,
+        "zohoEnabled": true,
+        "zohoEnv": "sandbox",
+        "webappConfigured": true,
+        "ordersInStore": 4
+      }
+    },
+    "order_created": {
+      "method": "POST",
+      "url": "https://docu.mk-group.duckdns.org/api/v1/webhooks/order-created",
+      "request_body": {
+        "event": "order.created",
+        "event_id": "evt_dc1042_created_01",
+        "order_id": "DC-1042",
+        "order_token": "k9X2mP8qR4vL7nB1wZ3y",
+        "status": "awaiting_payment",
+        "customer": {
+          "email": "client@example.com",
+          "consent_accepted": true,
+          "consent_at": "2026-12-16T10:30:00Z"
+        },
+        "amount": 2400,
+        "currency": "UAH",
+        "order_url": "https://do-cu.me/order/k9X2mP8qR4vL7nB1wZ3y",
+        "payment_url": "https://do-cu.me/pay/k9X2mP8qR4vL7nB1wZ3y",
+        "zoho_record_id": null,
+        "items": [
+          {
+            "title": "Паспорт (книжечка)",
+            "document_type": "passport",
+            "source_lang": "UK",
+            "target_lang": "Англійська",
+            "notarization": true,
+            "bureau_stamp": false,
+            "qty": 1,
+            "price": 1300
+          },
+          {
+            "title": "Свідоцтво про народження",
+            "document_type": "birth",
+            "source_lang": "UK",
+            "target_lang": "Англійська",
+            "notarization": false,
+            "bureau_stamp": true,
+            "qty": 1,
+            "price": 1100
+          }
+        ]
+      },
+      "response_200": {
+        "ok": true,
+        "duplicate": false,
+        "orderId": "DC-1042"
+      }
+    },
+    "order_paid": {
+      "method": "POST",
+      "url": "https://docu.mk-group.duckdns.org/api/v1/webhooks/order-paid",
+      "request_body": {
+        "event": "order.paid",
+        "event_id": "evt_dc1042_paid_01",
+        "order_id": "DC-1042",
+        "order_token": "k9X2mP8qR4vL7nB1wZ3y",
+        "status": "paid",
+        "amount": 2400,
+        "currency": "UAH",
+        "payment_id": "wfp_987654321",
+        "paid_at": "2026-12-16T10:34:12Z",
+        "zoho_record_id": null
+      },
+      "response_200": {
+        "ok": true,
+        "duplicate": false,
+        "orderId": "DC-1042",
+        "status": "PAID"
+      }
+    },
+    "order_updated": {
+      "method": "POST",
+      "url": "https://docu.mk-group.duckdns.org/api/v1/webhooks/order-updated",
+      "request_body": {
+        "event": "order.updated",
+        "event_id": "evt_dc1042_updated_01",
+        "order_id": "DC-1042",
+        "order_token": "k9X2mP8qR4vL7nB1wZ3y",
+        "amount": 2900,
+        "currency": "UAH",
+        "payment_url": "https://do-cu.me/pay/k9X2mP8qR4vL7nB1wZ3y",
+        "items": [
+          {
+            "title": "Паспорт (книжечка)",
+            "document_type": "passport",
+            "source_lang": "UK",
+            "target_lang": "Англійська",
+            "notarization": true,
+            "bureau_stamp": true,
+            "qty": 1,
+            "price": 1900
+          }
+        ]
+      }
+    },
+    "order_cancelled": {
+      "method": "POST",
+      "url": "https://docu.mk-group.duckdns.org/api/v1/webhooks/order-cancelled",
+      "request_body": {
+        "event": "order.cancelled",
+        "event_id": "evt_dc1042_cancelled_01",
+        "order_id": "DC-1042",
+        "order_token": "k9X2mP8qR4vL7nB1wZ3y",
+        "status": "cancelled"
+      }
+    },
+    "site_fallback_get_expected_by_bot": {
+      "method": "GET",
+      "url": "https://<SITE_API_BASE_URL>/orders/<order_token>",
+      "headers": {
+        "Authorization": "Bearer <SITE_API_KEY>",
+        "Accept": "application/json"
+      },
+      "response_200_shape": "Same JSON fields as order_created.request_body (status: awaiting_payment | paid | cancelled | refunded)",
+      "response_404": "When order_token does not exist"
+    }
+  },
+  "error_responses": {
+    "400": { "ok": false, "error": "Invalid JSON payload" },
+    "401": { "ok": false, "error": "Invalid HMAC signature | Missing authentication headers | Webhook timestamp outside allowed skew window" }
+  }
+}

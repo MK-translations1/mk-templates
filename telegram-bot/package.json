@@ -1,0 +1,14 @@
+{
+  "name": "docume-v2-telegram-bot",
+  "version": "1.0.0",
+  "description": "Telegram-бот для Do-cu.me v2: связка клиента и менеджера, оплата через сайт (WayForPay), приём документов и интеграция с Zoho CRM",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node src/index.mjs",
+    "test": "node --test tests/*.test.mjs"
+  }
+}

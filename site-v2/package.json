@@ -1,0 +1,14 @@
+{
+  "name": "docume-v2-site",
+  "version": "1.0.0",
+  "description": "Статический сервер витрины Do-cu.me v2 (DOCU-premium-motion) для Coolify / VPS Euronodes",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node src/index.mjs",
+    "test": "node --test tests/*.test.mjs"
+  }
+}
