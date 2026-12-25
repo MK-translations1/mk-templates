@@ -118,6 +118,8 @@ export class ManagerHandlers {
       await this.atlasBridge?.syncOrderCard(order, {
         eventType: 'mgr_pay',
         text: `💳 Посилання на оплату надіслано клієнту${actorTag}.`,
+        direction: 'out',
+        author: actorName || 'Менеджер',
       });
       return order;
     }
@@ -140,6 +142,8 @@ export class ManagerHandlers {
       await this.atlasBridge?.syncOrderCard(updated, {
         eventType: 'mgr_accept',
         text: `✅ Замовлення прийнято в роботу (ПМ)${actorTag}.`,
+        direction: 'out',
+        author: actorName || 'Менеджер',
       });
       return updated;
     }
@@ -162,6 +166,8 @@ export class ManagerHandlers {
       await this.atlasBridge?.syncOrderCard(updated, {
         eventType: 'mgr_more_docs',
         text: `⚠️ Запрошено додаткові файли${actorTag}.`,
+        direction: 'out',
+        author: actorName || 'Менеджер',
       });
       return updated;
     }
@@ -192,6 +198,8 @@ export class ManagerHandlers {
       await this.atlasBridge?.syncOrderCard(updated, {
         eventType: 'mgr_cancel',
         text: `❌ Замовлення скасовано${actorTag}.`,
+        direction: 'out',
+        author: actorName || 'Менеджер',
       });
       return updated;
     }
@@ -199,43 +207,41 @@ export class ManagerHandlers {
     return order;
   }
 
-  async deliverTranslationBuffer(orderId, { buffer, fileName, mimeType = 'application/octet-stream', caption = '', authorName = null, fromAtlas = false } = {}) {
+  async sendManagerFileBuffer(
+    orderId,
+    { buffer, fileName, mimeType = 'application/octet-stream', caption = '', authorName = null, fromAtlas = false } = {}
+  ) {
     const order = await this.orderService.getOrderById(orderId);
     if (!order) throw new Error(`Заказ не найден: ${orderId}`);
     if (!buffer || !fileName) throw new Error('buffer and fileName are required');
-
-    let sentClientDoc = null;
-    if (order.telegramUser?.id && this.telegram?.sendDocumentBuffer) {
-      sentClientDoc = await this.telegram.sendDocumentBuffer(order.telegramUser.id, buffer, fileName, mimeType, {
-        ...(caption ? { caption } : {}),
-      });
-      await this.telegram.sendMessage(
-        order.telegramUser.id,
-        `Готовий переклад за замовленням <b>#${order.orderId}</b> надіслано вище! Дякуємо, що обрали Do-cu.me.`,
-        { replyMarkup: completedKeyboard(this.config.siteBaseUrl, order.orderId) }
-      );
+    if (!order.telegramUser?.id) {
+      const err = new Error('client_not_in_bot');
+      err.code = 'client_not_in_bot';
+      throw err;
     }
+
+    const sentClientDoc = this.telegram?.sendDocumentBuffer
+      ? await this.telegram.sendDocumentBuffer(order.telegramUser.id, buffer, fileName, mimeType, {
+          ...(caption ? { caption } : {}),
+        })
+      : null;
 
     let sentTopicDoc = null;
     if (this.config.managerGroupId && order.topicId && this.telegram?.sendDocumentBuffer) {
       try {
-        const tag = fromAtlas && authorName ? ` (${authorName} · Atlas)` : '';
+        const tag = fromAtlas && authorName ? ` [${authorName} · Atlas]` : '';
         sentTopicDoc = await this.telegram.sendDocumentBuffer(this.config.managerGroupId, buffer, fileName, mimeType, {
           messageThreadId: order.topicId,
-          caption: `✅ Готовий переклад надіслано клієнту${tag}${caption ? `: ${caption}` : ''}`,
+          caption: `📎${tag}${caption ? ` ${caption}` : ''}`,
         });
       } catch {
         // Mirroring to topic is best-effort
       }
     }
 
-    await this.orderService.setPendingInput(order.orderId, null);
-    let completed = await this.orderService.transitionStatus(order.orderId, ORDER_STATUS.COMPLETED);
-    completed = await this._safeZohoUpsert(completed);
-    await this.topicBridge.closeTopic(completed, { skipAtlasSync: true });
     const fileId = sentClientDoc?.document?.file_id || sentTopicDoc?.document?.file_id || null;
     const fileUniqueId = sentClientDoc?.document?.file_unique_id || sentTopicDoc?.document?.file_unique_id || null;
-    await this.atlasBridge?.syncAtlasDelivery(completed, {
+    await this.atlasBridge?.syncAtlasFile(order, {
       fileName,
       mimeType,
       fileSize: buffer.byteLength,
@@ -243,6 +249,80 @@ export class ManagerHandlers {
       authorName,
       fileId,
       fileUniqueId,
+    });
+    return { ok: true, messageId: sentClientDoc?.message_id ?? null, fileId };
+  }
+
+  async deliverTranslationBuffer(
+    orderId,
+    { buffer, fileName, mimeType = 'application/octet-stream', files = null, caption = '', authorName = null, fromAtlas = false } = {}
+  ) {
+    const order = await this.orderService.getOrderById(orderId);
+    if (!order) throw new Error(`Заказ не найден: ${orderId}`);
+    const fileList =
+      Array.isArray(files) && files.length > 0
+        ? files
+        : buffer && fileName
+          ? [{ buffer, fileName, mimeType }]
+          : [];
+    if (fileList.length === 0) throw new Error('buffer and fileName are required');
+
+    const sentFiles = [];
+    for (let i = 0; i < fileList.length; i += 1) {
+      const f = fileList[i];
+      const safeMime = f.mimeType || 'application/octet-stream';
+      const isLast = i === fileList.length - 1;
+      let sentClientDoc = null;
+      if (order.telegramUser?.id && this.telegram?.sendDocumentBuffer) {
+        sentClientDoc = await this.telegram.sendDocumentBuffer(order.telegramUser.id, f.buffer, f.fileName, safeMime, {
+          ...(isLast && caption ? { caption } : {}),
+        });
+      }
+      let sentTopicDoc = null;
+      if (this.config.managerGroupId && order.topicId && this.telegram?.sendDocumentBuffer) {
+        try {
+          const tag = fromAtlas && authorName ? ` (${authorName} · Atlas)` : '';
+          sentTopicDoc = await this.telegram.sendDocumentBuffer(this.config.managerGroupId, f.buffer, f.fileName, safeMime, {
+            messageThreadId: order.topicId,
+            caption: `✅ Готовий переклад надіслано клієнту${tag}${isLast && caption ? `: ${caption}` : ''}`,
+          });
+        } catch {
+          // Mirroring to topic is best-effort
+        }
+      }
+      const fileId = sentClientDoc?.document?.file_id || sentTopicDoc?.document?.file_id || null;
+      const fileUniqueId = sentClientDoc?.document?.file_unique_id || sentTopicDoc?.document?.file_unique_id || null;
+      sentFiles.push({
+        fileName: f.fileName,
+        mimeType: safeMime,
+        fileSize: f.buffer.byteLength,
+        fileId,
+        fileUniqueId,
+      });
+    }
+
+    if (order.telegramUser?.id && this.telegram?.sendMessage) {
+      await this.telegram.sendMessage(
+        order.telegramUser.id,
+        `Готовий переклад за замовленням <b>#${order.orderId}</b> надіслано вище! Дякуємо, що обрали Do-cu.me.`,
+        { replyMarkup: completedKeyboard(this.config.siteBaseUrl, order.orderId) }
+      );
+    }
+
+    await this.orderService.setPendingInput(order.orderId, null);
+    let completed = await this.orderService.transitionStatus(order.orderId, ORDER_STATUS.COMPLETED);
+    completed = await this._safeZohoUpsert(completed);
+    await this.topicBridge.closeTopic(completed, { skipAtlasSync: true });
+    const first = sentFiles[0] || {};
+    await this.atlasBridge?.syncAtlasDelivery(completed, {
+      fileName: first.fileName,
+      mimeType: first.mimeType,
+      fileSize: sentFiles.reduce((acc, f) => acc + Number(f.fileSize || 0), 0),
+      caption,
+      authorName,
+      fileId: first.fileId,
+      fileUniqueId: first.fileUniqueId,
+      ...(sentFiles.length > 1 ? { files: sentFiles } : {}),
     });
     return completed;
   }

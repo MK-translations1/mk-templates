@@ -52,6 +52,7 @@ telegram-bot/
 │   │   ├── manager-handlers.mjs       # Ответы менеджера из топика и inline-кнопки управления
 │   │   └── bot-router.mjs             # Маршрутизатор Telegram Update
 │   ├── http/
+│   │   ├── atlas-api-handler.mjs      # API для Atlas (/api/v1/atlas/*: orders, reply, action, send-file, deliver, file)
 │   │   ├── site-webhook-handler.mjs   # Логика обработки order-created/paid/updated/cancelled
 │   │   └── server.mjs                 # HTTP-сервер (health, вебхуки сайта, Telegram webhook)
 │   └── jobs/

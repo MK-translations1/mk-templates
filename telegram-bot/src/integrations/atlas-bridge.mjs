@@ -318,7 +318,7 @@ export class AtlasBridge {
     }
   }
 
-  async syncOrderCard(order, { eventType = 'order_updated', text = null } = {}) {
+  async syncOrderCard(order, { eventType = 'order_updated', text = null, direction = 'in', author = 'Do-cu.me' } = {}) {
     if (!order?.orderId) return { ok: false, skipped: true };
     const ts = order.updatedAt || order.createdAt || new Date().toISOString();
     const externalMsgId =
@@ -328,9 +328,9 @@ export class AtlasBridge {
     return this.syncEvent({
       ...this._basePayload(order),
       externalMsgId,
-      direction: 'in',
+      direction: direction === 'out' ? 'out' : 'in',
       text: text || summarizeItemsText(order),
-      author: 'Do-cu.me',
+      author: author || 'Do-cu.me',
       sentAt: ts,
       attachments: eventType === 'backfill' ? extractOrderDocumentAttachments(order, this.instance) : [],
     });
@@ -388,7 +388,10 @@ export class AtlasBridge {
     });
   }
 
-  async syncAtlasDelivery(order, { fileName, mimeType, fileSize, caption, authorName, fileId = null, fileUniqueId = null } = {}) {
+  async syncAtlasFile(
+    order,
+    { fileName, mimeType, fileSize, caption = '', authorName = null, fileId = null, fileUniqueId = null } = {}
+  ) {
     if (!order?.orderId) return { ok: false, skipped: true };
     const safeMime = mimeType || 'application/octet-stream';
     const attachments = fileId
@@ -403,15 +406,60 @@ export class AtlasBridge {
           },
         ]
       : [];
+    const text = caption ? String(caption).trim() : `Файл: ${fileName || 'document'}`;
     return this.syncEvent({
       ...this._basePayload(order),
-      externalMsgId: `docu:${order.orderId}:deliver:${Date.now()}`,
+      externalMsgId: `docu:${order.orderId}:file:${Date.now()}`,
       direction: 'out',
-      text: caption ? `Готовий переклад (${fileName}): ${caption}` : `Готовий переклад: ${fileName}`,
+      text,
       author: authorName || 'Менеджер (Atlas)',
       sentAt: new Date().toISOString(),
       attachments,
       meta: { fileName, mimeType: safeMime, fileSize },
+    });
+  }
+
+  async syncAtlasDelivery(
+    order,
+    { fileName, mimeType, fileSize, caption, authorName, fileId = null, fileUniqueId = null, files = null } = {}
+  ) {
+    if (!order?.orderId) return { ok: false, skipped: true };
+    const items =
+      Array.isArray(files) && files.length > 0
+        ? files
+        : fileName || fileId
+          ? [{ fileName, mimeType, fileSize, fileId, fileUniqueId }]
+          : [];
+    const attachments = [];
+    for (const f of items) {
+      if (!f?.fileId) continue;
+      const safeMime = f.mimeType || 'application/octet-stream';
+      const safeName = f.fileName || 'document';
+      attachments.push({
+        id: `docu:${order.orderId}:${f.fileUniqueId || f.fileId}`,
+        name: safeName,
+        type: guessAttachmentType(safeMime, safeName),
+        mimeType: safeMime,
+        size: Number(f.fileSize || 0),
+        ref: { kind: 'docume', instance: this.instance, orderId: String(order.orderId), fileId: f.fileId },
+      });
+    }
+    const fileNames = items.map((f) => f?.fileName).filter(Boolean).join(', ');
+    const baseLabel = fileNames || fileName || 'document';
+    return this.syncEvent({
+      ...this._basePayload(order),
+      externalMsgId: `docu:${order.orderId}:deliver:${Date.now()}`,
+      direction: 'out',
+      text: caption ? `Готовий переклад (${baseLabel}): ${caption}` : `Готовий переклад: ${baseLabel}`,
+      author: authorName || 'Менеджер (Atlas)',
+      sentAt: new Date().toISOString(),
+      attachments,
+      meta: {
+        fileName: items[0]?.fileName || fileName,
+        mimeType: items[0]?.mimeType || mimeType || 'application/octet-stream',
+        fileSize: items.reduce((acc, f) => acc + Number(f?.fileSize || 0), 0) || fileSize,
+        filesCount: items.length,
+      },
     });
   }
 

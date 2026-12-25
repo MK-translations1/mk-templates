@@ -276,3 +276,100 @@ test('syncAtlasDelivery includes attachment ref when fileId is provided', async 
     ref: { kind: 'docume', instance: 'docu_me_bot', orderId: 'DC-1013', fileId: 'BQAC_DELIV' },
   });
 });
+
+test('syncOrderCard defaults to direction in and supports direction out with custom author', async () => {
+  const bodies = [];
+  const bridge = new AtlasBridge({
+    ingestUrl: 'https://atlas-worker.example/ingest/docume',
+    ingestSecret: 'secret-123',
+    instance: 'docu_me_bot',
+    fetchImpl: async (_url, init) => {
+      bodies.push(JSON.parse(init.body));
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+  const order = { orderId: 'DC-300', status: ORDER_STATUS.IN_PROGRESS, amount: 500, currency: 'UAH', customer: {} };
+
+  await bridge.syncOrderCard(order, { eventType: 'order_updated', text: 'Картка' });
+  assert.equal(bodies[0].direction, 'in');
+  assert.equal(bodies[0].author, 'Do-cu.me');
+
+  await bridge.syncOrderCard(order, {
+    eventType: 'mgr_accept',
+    text: '✅ Замовлення прийнято в роботу (ПМ).',
+    direction: 'out',
+    author: 'Оля',
+  });
+  assert.equal(bodies[1].direction, 'out');
+  assert.equal(bodies[1].author, 'Оля');
+  assert.equal(bodies[1].text, '✅ Замовлення прийнято в роботу (ПМ).');
+});
+
+test('syncAtlasDelivery supports multiple files array with caption', async () => {
+  const bodies = [];
+  const bridge = new AtlasBridge({
+    ingestUrl: 'https://atlas-worker.example/ingest/docume',
+    ingestSecret: 'secret-123',
+    instance: 'docu_me_bot',
+    fetchImpl: async (_url, init) => {
+      bodies.push(JSON.parse(init.body));
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+  await bridge.syncAtlasDelivery(
+    { orderId: 'DC-1050', status: ORDER_STATUS.COMPLETED, amount: 100, currency: 'UAH', customer: {} },
+    {
+      caption: 'Переклад готовий',
+      authorName: 'Оля',
+      files: [
+        { fileName: 'part1.pdf', mimeType: 'application/pdf', fileSize: 111, fileId: 'BQAC_1', fileUniqueId: 'u_1' },
+        { fileName: 'scan2.png', mimeType: 'image/png', fileSize: 222, fileId: 'BQAC_2', fileUniqueId: 'u_2' },
+      ],
+    }
+  );
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0].direction, 'out');
+  assert.equal(bodies[0].author, 'Оля');
+  assert.equal(bodies[0].attachments.length, 2);
+  assert.equal(bodies[0].attachments[0].name, 'part1.pdf');
+  assert.equal(bodies[0].attachments[0].ref.fileId, 'BQAC_1');
+  assert.equal(bodies[0].attachments[1].name, 'scan2.png');
+  assert.equal(bodies[0].attachments[1].type, 'image');
+  assert.equal(bodies[0].attachments[1].ref.fileId, 'BQAC_2');
+  assert.match(bodies[0].text, /part1\.pdf/);
+  assert.match(bodies[0].text, /scan2\.png/);
+  assert.match(bodies[0].text, /Переклад готовий/);
+});
+
+test('syncAtlasFile sends outgoing non-closing file message with attachment ref', async () => {
+  const bodies = [];
+  const bridge = new AtlasBridge({
+    ingestUrl: 'https://atlas-worker.example/ingest/docume',
+    ingestSecret: 'secret-123',
+    instance: 'docu_me_bot',
+    fetchImpl: async (_url, init) => {
+      bodies.push(JSON.parse(init.body));
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+  await bridge.syncAtlasFile(
+    { orderId: 'DC-1051', status: ORDER_STATUS.IN_PROGRESS, amount: 100, currency: 'UAH', customer: {} },
+    {
+      fileName: 'draft.pdf',
+      mimeType: 'application/pdf',
+      fileSize: 555,
+      caption: 'Чернетка на перевірку',
+      authorName: 'Марія',
+      fileId: 'BQAC_DRAFT',
+      fileUniqueId: 'u_draft',
+    }
+  );
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0].direction, 'out');
+  assert.equal(bodies[0].author, 'Марія');
+  assert.match(bodies[0].externalMsgId, /^docu:DC-1051:file:/);
+  assert.equal(bodies[0].text, 'Чернетка на перевірку');
+  assert.doesNotMatch(bodies[0].text, /Готовий переклад/);
+  assert.equal(bodies[0].attachments.length, 1);
+  assert.equal(bodies[0].attachments[0].ref.fileId, 'BQAC_DRAFT');
+});

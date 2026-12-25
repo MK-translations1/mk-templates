@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import { buildOrderMeta, extractClientName } from '../integrations/atlas-bridge.mjs';
 
-const MAX_DELIVER_JSON_BYTES = 32 * 1024 * 1024; // 32 MB JSON (~20 MB binary base64)
+const MAX_DELIVER_JSON_BYTES = 32 * 1024 * 1024; // 32 MB JSON (~24 MB binary base64)
+const MAX_TOTAL_DELIVER_BYTES = 25 * 1024 * 1024;
 const TG_FILE_ID_RE = /^[A-Za-z0-9_-]{10,200}$/;
 const ALLOWED_ACTIONS = new Set(['mgr_pay', 'mgr_accept', 'mgr_more_docs', 'mgr_complete', 'mgr_cancel']);
 
@@ -121,11 +122,11 @@ export class AtlasApiHandler {
       };
     }
 
-    const subMatch = pathname.match(/^\/api\/v1\/atlas\/orders\/([^/]+)\/(reply|action|deliver)$/);
+    const subMatch = pathname.match(/^\/api\/v1\/atlas\/orders\/([^/]+)\/(reply|action|deliver|send-file)$/);
     if (req.method === 'POST' && subMatch) {
       const orderId = decodeURIComponent(subMatch[1]);
       const sub = subMatch[2];
-      const maxBytes = sub === 'deliver' ? MAX_DELIVER_JSON_BYTES : 1024 * 1024;
+      const maxBytes = sub === 'deliver' || sub === 'send-file' ? MAX_DELIVER_JSON_BYTES : 1024 * 1024;
       const raw = await readRawBodyFn(req, maxBytes);
       let body = {};
       try {
@@ -137,6 +138,7 @@ export class AtlasApiHandler {
       if (sub === 'reply') return this._handleReply(orderId, body);
       if (sub === 'action') return this._handleAction(orderId, body);
       if (sub === 'deliver') return this._handleDeliver(orderId, body);
+      if (sub === 'send-file') return this._handleSendFile(orderId, body);
     }
 
     return { statusCode: 404, json: { ok: false, error: 'Not found' } };
@@ -188,9 +190,12 @@ export class AtlasApiHandler {
     };
   }
 
-  async _handleDeliver(orderId, body) {
+  async _handleSendFile(orderId, body) {
     const order = await this.orderService.getOrderById(orderId);
     if (!order) return { statusCode: 404, json: { ok: false, error: 'Order not found' } };
+    if (!order.telegramUser?.id) {
+      return { statusCode: 409, json: { ok: false, error: 'client_not_in_bot' } };
+    }
 
     const fileName = String(body.fileName || '').trim();
     const mimeType = String(body.mimeType || 'application/octet-stream').trim();
@@ -201,6 +206,67 @@ export class AtlasApiHandler {
 
     const buffer = Buffer.from(dataBase64, 'base64');
     const maxBytes = Number(this.config.maxTelegramFileBytes || 20 * 1024 * 1024);
+    if (buffer.byteLength === 0 || buffer.byteLength > maxBytes) {
+      return { statusCode: 413, json: { ok: false, error: 'File size exceeds Telegram 20 MB limit' } };
+    }
+
+    const result = await this.managerHandlers.sendManagerFileBuffer(orderId, {
+      buffer,
+      fileName,
+      mimeType,
+      caption: body.caption ? String(body.caption).trim() : '',
+      authorName: body.authorName ? String(body.authorName).trim() : 'Atlas',
+      fromAtlas: true,
+    });
+    return { statusCode: 200, json: { ok: true, messageId: result?.messageId ?? null } };
+  }
+
+  async _handleDeliver(orderId, body) {
+    const order = await this.orderService.getOrderById(orderId);
+    if (!order) return { statusCode: 404, json: { ok: false, error: 'Order not found' } };
+
+    const maxBytes = Number(this.config.maxTelegramFileBytes || 20 * 1024 * 1024);
+    if (Array.isArray(body.files) && body.files.length > 0) {
+      const files = [];
+      let totalBytes = 0;
+      for (const item of body.files) {
+        const fName = String(item?.fileName || '').trim();
+        const fMime = String(item?.mimeType || 'application/octet-stream').trim();
+        const fData = String(item?.dataBase64 || '').trim();
+        if (!fName || !fData) {
+          return { statusCode: 400, json: { ok: false, error: 'Each file requires fileName and dataBase64' } };
+        }
+        const buf = Buffer.from(fData, 'base64');
+        if (buf.byteLength === 0 || buf.byteLength > maxBytes) {
+          return { statusCode: 413, json: { ok: false, error: 'File size exceeds Telegram 20 MB limit' } };
+        }
+        totalBytes += buf.byteLength;
+        if (totalBytes > MAX_TOTAL_DELIVER_BYTES) {
+          return { statusCode: 413, json: { ok: false, error: 'Total delivery size exceeds 25 MB limit' } };
+        }
+        files.push({ buffer: buf, fileName: fName, mimeType: fMime });
+      }
+
+      const completed = await this.managerHandlers.deliverTranslationBuffer(orderId, {
+        files,
+        caption: body.caption ? String(body.caption).trim() : '',
+        authorName: body.authorName ? String(body.authorName).trim() : 'Atlas',
+        fromAtlas: true,
+      });
+      return {
+        statusCode: 200,
+        json: { ok: true, order: buildOrderMeta(completed, this.config.zohoUrlTemplate) },
+      };
+    }
+
+    const fileName = String(body.fileName || '').trim();
+    const mimeType = String(body.mimeType || 'application/octet-stream').trim();
+    const dataBase64 = String(body.dataBase64 || '').trim();
+    if (!fileName || !dataBase64) {
+      return { statusCode: 400, json: { ok: false, error: 'fileName and dataBase64 are required' } };
+    }
+
+    const buffer = Buffer.from(dataBase64, 'base64');
     if (buffer.byteLength === 0 || buffer.byteLength > maxBytes) {
       return { statusCode: 413, json: { ok: false, error: 'File size exceeds Telegram 20 MB limit' } };
     }

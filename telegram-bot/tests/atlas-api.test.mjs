@@ -56,8 +56,12 @@ function makeDeps() {
       return { ...order, status: action === 'mgr_accept' ? ORDER_STATUS.IN_PROGRESS : order.status };
     },
     deliverTranslationBuffer: async (orderId, opts) => {
-      calls.push({ fn: 'deliverTranslationBuffer', orderId, fileName: opts.fileName, size: opts.buffer.byteLength });
+      calls.push({ fn: 'deliverTranslationBuffer', orderId, fileName: opts.fileName, files: opts.files, caption: opts.caption, size: opts.buffer?.byteLength });
       return { ...order, status: ORDER_STATUS.COMPLETED };
+    },
+    sendManagerFileBuffer: async (orderId, opts) => {
+      calls.push({ fn: 'sendManagerFileBuffer', orderId, fileName: opts.fileName, caption: opts.caption, size: opts.buffer?.byteLength });
+      return { ok: true, messageId: 777 };
     },
   };
   const atlasBridge = {
@@ -271,4 +275,209 @@ test('ManagerHandlers.executeManagerAction survives Zoho failure for mgr_accept 
   const mh = new ManagerHandlers({ telegram, orderService, topicBridge, zoho, atlasBridge, config: { managerGroupId: -1001 } });
   const cancelled = await mh.executeManagerAction('DC-202', 'mgr_cancel', { fromAtlas: true, actorName: 'Оля' });
   assert.equal(cancelled.status, ORDER_STATUS.CANCELLED);
+});
+
+test('ManagerHandlers.executeManagerAction logs manager actions as direction out with actor author', async () => {
+  let status = ORDER_STATUS.DOCS_RECEIVED;
+  const syncCalls = [];
+  const order = {
+    orderId: 'DC-303',
+    status,
+    telegramUser: { id: 123 },
+    topicId: 88,
+    items: [],
+  };
+  const orderService = {
+    getOrderById: async () => ({ ...order, status }),
+    transitionStatus: async (_id, next) => {
+      status = next;
+      return { ...order, status };
+    },
+    setZohoRecordId: async () => ({ ...order, status }),
+  };
+  const telegram = { sendMessage: async () => ({ message_id: 1 }) };
+  const topicBridge = { closeTopic: async () => {}, updateTopicStatus: async () => {} };
+  const zoho = { upsertOrder: async () => ({}) };
+  const atlasBridge = {
+    syncOrderCard: async (_ord, opts) => { syncCalls.push(opts); },
+  };
+
+  const mh = new ManagerHandlers({ telegram, orderService, topicBridge, zoho, atlasBridge, config: { managerGroupId: -1001 } });
+  await mh.executeManagerAction('DC-303', 'mgr_accept', { fromAtlas: true, actorName: 'Оля' });
+  await mh.executeManagerAction('DC-303', 'mgr_more_docs', { fromAtlas: false, actorName: 'Іван' });
+  await mh.executeManagerAction('DC-303', 'mgr_pay', { fromAtlas: true, actorName: 'Анна' });
+  await mh.executeManagerAction('DC-303', 'mgr_cancel', { fromAtlas: true, actorName: 'Петро' });
+
+  assert.equal(syncCalls.length, 4);
+  for (const call of syncCalls) {
+    assert.equal(call.direction, 'out');
+  }
+  assert.equal(syncCalls[0].author, 'Оля');
+  assert.equal(syncCalls[1].author, 'Іван');
+  assert.equal(syncCalls[2].author, 'Анна');
+  assert.equal(syncCalls[3].author, 'Петро');
+});
+
+test('ManagerHandlers.sendManagerFileBuffer sends file without changing status or closing topic', async () => {
+  const events = [];
+  const order = {
+    orderId: 'DC-404',
+    status: ORDER_STATUS.IN_PROGRESS,
+    telegramUser: { id: 555 },
+    topicId: 99,
+    items: [],
+  };
+  const orderService = {
+    getOrderById: async () => order,
+    transitionStatus: async () => { events.push('transitionStatus'); return order; },
+  };
+  const telegram = {
+    sendDocumentBuffer: async (chatId, _buf, fileName, _mime, opts) => {
+      events.push({ fn: 'sendDocumentBuffer', chatId, fileName, opts });
+      return { message_id: 801, document: { file_id: 'BQAC_MID', file_unique_id: 'u_mid' } };
+    },
+  };
+  const topicBridge = {
+    closeTopic: async () => { events.push('closeTopic'); },
+  };
+  const atlasBridge = {
+    syncAtlasFile: async (_ord, meta) => { events.push({ fn: 'syncAtlasFile', meta }); },
+  };
+
+  const mh = new ManagerHandlers({ telegram, orderService, topicBridge, atlasBridge, config: { managerGroupId: -1001 } });
+  const res = await mh.sendManagerFileBuffer('DC-404', {
+    buffer: Buffer.from('draft-bytes'),
+    fileName: 'draft.pdf',
+    mimeType: 'application/pdf',
+    caption: 'Перевірте, будь ласка',
+    authorName: 'Оля',
+    fromAtlas: true,
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(events.includes('transitionStatus'), false);
+  assert.equal(events.includes('closeTopic'), false);
+  const docCalls = events.filter((e) => e && e.fn === 'sendDocumentBuffer');
+  assert.equal(docCalls.length, 2);
+  assert.equal(docCalls[0].chatId, 555);
+  assert.equal(docCalls[1].chatId, -1001);
+  const syncCall = events.find((e) => e && e.fn === 'syncAtlasFile');
+  assert.ok(syncCall);
+  assert.equal(syncCall.meta.fileId, 'BQAC_MID');
+  assert.equal(syncCall.meta.caption, 'Перевірте, будь ласка');
+});
+
+test('ManagerHandlers.deliverTranslationBuffer supports multiple files with single completion message', async () => {
+  let status = ORDER_STATUS.IN_PROGRESS;
+  const events = [];
+  const order = {
+    orderId: 'DC-505',
+    status,
+    telegramUser: { id: 123 },
+    topicId: 77,
+    items: [],
+  };
+  const orderService = {
+    getOrderById: async () => ({ ...order, status }),
+    setPendingInput: async () => order,
+    transitionStatus: async (_id, next) => {
+      status = next;
+      return { ...order, status };
+    },
+    setZohoRecordId: async () => ({ ...order, status }),
+  };
+  let docIdx = 0;
+  const telegram = {
+    sendDocumentBuffer: async (chatId, _buf, fileName) => {
+      docIdx += 1;
+      events.push({ fn: 'sendDocumentBuffer', chatId, fileName });
+      return { message_id: 600 + docIdx, document: { file_id: `BQAC_F${docIdx}`, file_unique_id: `u_f${docIdx}` } };
+    },
+    sendMessage: async (chatId, text) => {
+      events.push({ fn: 'sendMessage', chatId, text });
+      return { message_id: 700 };
+    },
+  };
+  const topicBridge = {
+    closeTopic: async () => { events.push('closeTopic'); },
+  };
+  const atlasBridge = {
+    syncAtlasDelivery: async (_ord, meta) => { events.push({ fn: 'syncAtlasDelivery', meta }); },
+  };
+
+  const mh = new ManagerHandlers({ telegram, orderService, topicBridge, atlasBridge, config: { managerGroupId: -1001, siteBaseUrl: 'https://do-cu.me' } });
+  const completed = await mh.deliverTranslationBuffer('DC-505', {
+    files: [
+      { buffer: Buffer.from('f1'), fileName: 'a.pdf', mimeType: 'application/pdf' },
+      { buffer: Buffer.from('f2'), fileName: 'b.png', mimeType: 'image/png' },
+    ],
+    caption: 'Обидва файли готові',
+    authorName: 'Оля',
+    fromAtlas: true,
+  });
+
+  assert.equal(completed.status, ORDER_STATUS.COMPLETED);
+  assert.equal(events.filter((e) => e?.fn === 'sendDocumentBuffer' && e.chatId === 123).length, 2);
+  assert.equal(events.filter((e) => e?.fn === 'sendDocumentBuffer' && e.chatId === -1001).length, 2);
+  assert.equal(events.filter((e) => e?.fn === 'sendMessage' && e.chatId === 123).length, 1);
+  assert.equal(events.includes('closeTopic'), true);
+  const deliv = events.find((e) => e?.fn === 'syncAtlasDelivery');
+  assert.ok(deliv);
+  assert.equal(deliv.meta.files.length, 2);
+  assert.equal(deliv.meta.files[0].fileId, 'BQAC_F1');
+  assert.equal(deliv.meta.files[1].fileId, 'BQAC_F3');
+  assert.equal(deliv.meta.caption, 'Обидва файли готові');
+});
+
+test('AtlasApiHandler POST send-file sends intermediate file and returns 409 if client not in bot', async () => {
+  const deps = makeDeps();
+  const handler = new AtlasApiHandler(deps);
+  const body = {
+    fileName: 'draft.pdf',
+    mimeType: 'application/pdf',
+    dataBase64: Buffer.from('draft-data').toString('base64'),
+    caption: 'Чернетка',
+    authorName: 'Оля',
+  };
+  const res = await handler.handle(
+    makeReq('POST', '/api/v1/atlas/orders/DOC-500/send-file', { authorization: 'Bearer bridge-secret-xyz' }, body),
+    new URL('http://localhost/api/v1/atlas/orders/DOC-500/send-file'),
+    async () => JSON.stringify(body)
+  );
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json.ok, true);
+  assert.equal(deps.calls[0].fn, 'sendManagerFileBuffer');
+  assert.equal(deps.calls[0].fileName, 'draft.pdf');
+
+  deps.order.telegramUser = null;
+  const res409 = await handler.handle(
+    makeReq('POST', '/api/v1/atlas/orders/DOC-500/send-file', { authorization: 'Bearer bridge-secret-xyz' }, body),
+    new URL('http://localhost/api/v1/atlas/orders/DOC-500/send-file'),
+    async () => JSON.stringify(body)
+  );
+  assert.equal(res409.statusCode, 409);
+  assert.equal(res409.json.error, 'client_not_in_bot');
+});
+
+test('AtlasApiHandler POST deliver accepts multi-file array with caption', async () => {
+  const deps = makeDeps();
+  const handler = new AtlasApiHandler(deps);
+  const body = {
+    files: [
+      { fileName: 'ready1.pdf', mimeType: 'application/pdf', dataBase64: Buffer.from('one').toString('base64') },
+      { fileName: 'ready2.pdf', mimeType: 'application/pdf', dataBase64: Buffer.from('two').toString('base64') },
+    ],
+    caption: 'Готові документи',
+    authorName: 'Оля',
+  };
+  const res = await handler.handle(
+    makeReq('POST', '/api/v1/atlas/orders/DOC-500/deliver', { authorization: 'Bearer bridge-secret-xyz' }, body),
+    new URL('http://localhost/api/v1/atlas/orders/DOC-500/deliver'),
+    async () => JSON.stringify(body)
+  );
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json.order.status, ORDER_STATUS.COMPLETED);
+  assert.equal(deps.calls[0].fn, 'deliverTranslationBuffer');
+  assert.equal(deps.calls[0].files.length, 2);
+  assert.equal(deps.calls[0].caption, 'Готові документи');
 });
