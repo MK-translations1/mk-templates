@@ -159,10 +159,10 @@
       'Куди надіслати замовлення?',
       `<div class="note">${escapeText(lines())}</div>` +
         (error ? '<b role="alert">Оплата не пройшла. Кошик збережено — спробуй ще раз або напиши менеджеру.</b>' : '') +
-        `<form id="chkForm"><label for="mail">Твій email</label><small>Сюди надійде дублікат замовлення (тестовий режим).</small>` +
+        `<form id="chkForm"><label for="mail">Твій email</label><small>Сюди надійде дублікат замовлення.</small>` +
         `<input id="mail" type="email" placeholder="name@example.com" required>` +
-        `<label><input type="checkbox" required ${agreed ? 'checked' : ''}><span>Погоджуюся з <a href="/offer" target="_blank" rel="noopener" style="text-decoration:underline">Публічною офертою</a> та <a href="/privacy" target="_blank" rel="noopener" style="text-decoration:underline">Політикою конфіденційності</a> (тестовий режим: кошти не списуються).</span></label>` +
-        `<button class="primary" type="submit">Оплатити зараз · тест WayForPay</button></form>` +
+        `<label><input type="checkbox" required ${agreed ? 'checked' : ''}><span>Погоджуюся з <a href="/offer" target="_blank" rel="noopener" style="text-decoration:underline">Публічною офертою</a> та <a href="/privacy" target="_blank" rel="noopener" style="text-decoration:underline">Політикою конфіденційності</a>.</span></label>` +
+        `<button class="primary" type="submit">Оплатити зараз</button></form>` +
         `<div id="chkErr" role="alert" style="color:#b91c1c;font-size:14px;margin-top:8px"></div>` +
         btn('Спершу поговорю з менеджером', 'manager()', true) +
         btn('Редагувати кошик', 'basket()', true)
@@ -183,11 +183,15 @@
       errBox.textContent = '';
       try {
         const data = await createOrderOnServer(form.elements[0].value, form.elements[1].checked);
+        if (data.paymentMode === 'wayforpay' && data.links?.payUrl) {
+          window.location.href = data.links.payUrl;
+          return;
+        }
         showWayForPayModal(data);
       } catch (err) {
         errBox.textContent = err.message || 'Помилка створення замовлення';
         submitBtn.disabled = false;
-        submitBtn.textContent = 'Оплатити зараз · тест WayForPay';
+        submitBtn.textContent = 'Оплатити зараз';
       }
     };
   };

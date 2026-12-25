@@ -6,14 +6,14 @@ import crypto from 'node:crypto';
  */
 export const SITE_CATALOG = Object.freeze({
   currency: 'UAH',
-  notarizationFee: 350,
-  bureauStampFee: 70,
+  notarizationFee: 200,
+  bureauStampFee: 100,
   documents: Object.freeze([
-    Object.freeze({ index: 0, type: 'passport', title: 'Паспорт (книжечка)', basePrice: 250 }),
-    Object.freeze({ index: 1, type: 'birth', title: 'Свідоцтво про народження', basePrice: 220 }),
-    Object.freeze({ index: 2, type: 'marriage', title: 'Свідоцтво про шлюб', basePrice: 220 }),
-    Object.freeze({ index: 3, type: 'diploma', title: 'Диплом', basePrice: 300 }),
-    Object.freeze({ index: 4, type: 'reserve', title: 'Резерв+', basePrice: 260 }),
+    Object.freeze({ index: 0, type: 'passport', title: 'Паспорт (книжечка)', basePrice: 400 }),
+    Object.freeze({ index: 1, type: 'birth', title: 'Свідоцтво про народження', basePrice: 400 }),
+    Object.freeze({ index: 2, type: 'marriage', title: 'Свідоцтво про шлюб', basePrice: 400 }),
+    Object.freeze({ index: 3, type: 'diploma', title: 'Диплом', basePrice: 400 }),
+    Object.freeze({ index: 4, type: 'reserve', title: 'Резерв+', basePrice: 400 }),
   ]),
 });
 
@@ -73,6 +73,12 @@ export class SiteOrderService {
       zoho_record_id: null,
       items: order.items,
     };
+  }
+
+  async getOrderById(orderId) {
+    const id = String(orderId || '').trim();
+    if (!id) return null;
+    return this.store.getById(id);
   }
 
   async getOrderByToken(orderToken) {
@@ -203,6 +209,51 @@ export class SiteOrderService {
       contract: this.toContractJson(saved, 'order.paid'),
       links: this.buildLinks(saved),
       alreadyPaid: false,
+      botSynced: Boolean(botSync?.ok),
+      botSyncError: botSync?.ok ? null : (botSync?.error || botSync?.reason || null),
+    };
+  }
+
+  async confirmWayForPayPayment(orderId, { paymentId = null, paidAt = null } = {}) {
+    const order = await this.getOrderById(orderId);
+    if (!order) {
+      return { ok: false, found: false, alreadyPaid: false };
+    }
+    if (order.status === 'paid') {
+      return {
+        ok: true,
+        found: true,
+        alreadyPaid: true,
+        order,
+        contract: this.toContractJson(order, 'order.paid'),
+        links: this.buildLinks(order),
+        botSynced: true,
+        botSyncError: null,
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    order.status = 'paid';
+    order.paymentId = paymentId || `wfp_${Date.now()}`;
+    order.paidAt = paidAt || nowIso;
+    order.updatedAt = nowIso;
+
+    const saved = await this.store.save(order);
+    let botSync = { ok: false, skipped: true };
+    if (this.botClient) {
+      botSync = await this.botClient.sendEvent(
+        'order-paid',
+        this.toContractJson(saved, 'order.paid')
+      );
+    }
+
+    return {
+      ok: true,
+      found: true,
+      alreadyPaid: false,
+      order: saved,
+      contract: this.toContractJson(saved, 'order.paid'),
+      links: this.buildLinks(saved),
       botSynced: Boolean(botSync?.ok),
       botSyncError: botSync?.ok ? null : (botSync?.error || botSync?.reason || null),
     };

@@ -13,12 +13,15 @@ function renderLayout(title, bodyHtml) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · DOCU</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
   :root{--blue:#2445d6;--ink:#111827;--muted:#545c6d;--line:#e4e6eb;--bg:#f6f7fc;--ok:#0f766e;--ok-bg:#ecfdf5}
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;padding:24px 16px}
   .card{max-width:560px;margin:28px auto;background:#fff;border:1px solid var(--line);border-radius:20px;padding:28px;box-shadow:0 12px 36px rgba(17,24,39,.06)}
-  .brand{display:inline-flex;align-items:center;gap:8px;font-weight:800;font-size:22px;letter-spacing:-1px;color:var(--ink);text-decoration:none;margin-bottom:18px}
+  .brand{display:inline-flex;align-items:center;gap:8px;font-weight:800;font-size:21px;letter-spacing:.02em;color:var(--ink);text-decoration:none;margin-bottom:18px}
+  .brand svg{width:30px;height:30px;flex:none}
+  .logo-dot{color:var(--blue)}
   .badge{display:inline-block;font-size:13px;font-weight:600;padding:4px 12px;border-radius:999px;background:#eef1ff;color:var(--blue);margin-bottom:10px}
   .badge.paid{background:var(--ok-bg);color:var(--ok)}
   h1{font-size:26px;line-height:1.2;margin:0 0 8px}
@@ -36,7 +39,7 @@ function renderLayout(title, bodyHtml) {
 </head>
 <body>
   <main class="card">
-    <a class="brand" href="/">DOCU</a>
+    <a class="brand" href="/"><svg viewBox="0 0 38 38" aria-hidden="true"><path fill="#2445D6" d="M10.5 2H23l9 9v20.5a4.5 4.5 0 0 1-4.5 4.5h-17A4.5 4.5 0 0 1 6 31.5v-25A4.5 4.5 0 0 1 10.5 2Z"/><path fill="#111E5C" d="M23 2v6.5A2.5 2.5 0 0 0 25.5 11H32L23 2Z"/><path fill="#FFFFFF" d="M19 11.8Q19.8 18.7 26.7 19.5Q19.8 20.3 19 27.2Q18.2 20.3 11.3 19.5Q18.2 18.7 19 11.8Z"/></svg><span class="logo-word">DOCU<span class="logo-dot">.</span>ME</span></a>
     ${bodyHtml}
   </main>
 </body>

@@ -92,6 +92,12 @@ test('WebApp upload flow: serves UI, enforces initData/auth, uploads multi-page 
     const html = await pageRes.text();
     assert.match(html, /DOCU/);
     assert.match(html, /telegram-web-app\.js/);
+    assert.match(html, /id="submitBtn"/);
+    assert.match(html, /env\(safe-area-inset-bottom/);
+    assert.match(html, /tg\.MainButton\.hide\(\)/);
+    assert.doesNotMatch(html, /tg\.MainButton\.show\(/);
+    assert.doesNotMatch(html, /tg\.MainButton\.setText\(/);
+    assert.doesNotMatch(html, /tg\.MainButton\.onClick\(/);
 
     // Prepare 3 orders: unpaid, paid NZ, paid PB-only
     await orderService.handleOrderCreated({

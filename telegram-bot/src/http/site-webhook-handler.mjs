@@ -72,9 +72,15 @@ export class SiteWebhookHandler {
     if (res.newlyPaid && order.telegramUser?.id && this.telegram?.isConfigured?.() !== false) {
       const updated = await this.orderService.transitionStatus(order.orderId, ORDER_STATUS.AWAITING_DOCS);
       const userOrders = await this.orderService.listUserOrders(updated.telegramUser.id);
-      await this.telegram.sendMessage(updated.telegramUser.id, formatAskDocsMessage(updated), {
-        replyMarkup: awaitingDocsKeyboard(updated, userOrders.length),
-      });
+      await this.telegram.sendMessage(
+        updated.telegramUser.id,
+        formatAskDocsMessage(updated, { webappBaseUrl: this.config.webappBaseUrl }),
+        {
+          replyMarkup: awaitingDocsKeyboard(updated, userOrders.length, {
+            webappBaseUrl: this.config.webappBaseUrl,
+          }),
+        }
+      );
       await this.topicBridge?.updateTopicStatus(updated);
       order = updated;
     }

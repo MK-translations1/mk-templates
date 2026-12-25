@@ -284,6 +284,11 @@ export class OrderWizard {
     const orderId = await this._generateUniqueOrderId();
     const orderToken = generateToken();
     const siteBase = String(this.config.siteBaseUrl || 'https://do-cu.me').replace(/\/+$/, '');
+    const botPublicBase = String(this.config.webappBaseUrl || '').replace(/\/+$/, '');
+    const paymentUrl =
+      this.config.wayforpay?.enabled && botPublicBase
+        ? `${botPublicBase}/pay/${orderToken}`
+        : `${siteBase}/pay/${orderToken}`;
     const items = buildOrderItemsFromDraft(catalog, draft);
 
     await this.orderService.handleOrderCreated({
@@ -300,7 +305,7 @@ export class OrderWizard {
       amount: summary.totalAmount,
       currency: summary.currency,
       order_url: `${siteBase}/order/${orderToken}`,
-      payment_url: `${siteBase}/pay/${orderToken}`,
+      payment_url: paymentUrl,
       items,
     });
 

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240" role="img" aria-label="DOCU.ME">
+  <g transform="translate(82, 42) scale(2.0)">
+    <path fill="#2445D6" d="M10.5 2H23l9 9v20.5a4.5 4.5 0 0 1-4.5 4.5h-17A4.5 4.5 0 0 1 6 31.5v-25A4.5 4.5 0 0 1 10.5 2Z"/>
+    <path fill="#111E5C" d="M23 2v6.5A2.5 2.5 0 0 0 25.5 11H32L23 2Z"/>
+    <path fill="#FFFFFF" d="M19 11.8Q19.8 18.7 26.7 19.5Q19.8 20.3 19 27.2Q18.2 20.3 11.3 19.5Q18.2 18.7 19 11.8Z"/>
+  </g>
+  <text x="120" y="176" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="38" font-weight="800" letter-spacing="0.5" fill="#111E5C">DOCU<tspan fill="#2445D6">.</tspan>ME</text>
+</svg>

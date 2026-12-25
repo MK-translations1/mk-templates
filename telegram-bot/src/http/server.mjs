@@ -1,6 +1,14 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { verifySiteWebhook } from '../integrations/webhook-auth.mjs';
+import {
+  buildCallbackAck,
+  extractOrderIdFromReference,
+  parseWayForPayBody,
+  renderWayForPayCheckoutPage,
+  verifyCallbackSignature,
+} from '../integrations/wayforpay.mjs';
+import { isPaidOrBeyond } from '../domain/order-states.mjs';
 
 const MAX_JSON_BYTES = 1024 * 1024; // 1 MB
 
@@ -27,6 +35,16 @@ function sendJson(res, statusCode, data) {
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+function sendHtml(res, statusCode, html) {
+  const body = Buffer.from(String(html || ''), 'utf8');
+  res.writeHead(statusCode, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': body.length,
+    'Cache-Control': 'no-store',
   });
   res.end(body);
 }
@@ -63,8 +81,39 @@ export function createHttpServer({ config, store, siteWebhookHandler, botRouter,
           zohoEnabled: Boolean(config.zoho?.enabled),
           zohoEnv: config.zoho?.enabled ? (config.zoho?.env || 'production') : 'dry-run',
           webappConfigured: Boolean(config.webappBaseUrl),
+          wayforpayConfigured: Boolean(config.wayforpay?.enabled),
           ordersInStore: store?.ordersById?.size ?? 0,
         });
+        return;
+      }
+
+      if (req.method === 'GET' && urlPath.startsWith('/pay/')) {
+        const token = decodeURIComponent(urlPath.slice('/pay/'.length)).replace(/\/+$/, '');
+        const order = store?.getByToken ? await store.getByToken(token) : null;
+        if (!order) {
+          sendHtml(res, 404, '<h1>Замовлення не знайдено</h1>');
+          return;
+        }
+        const botUsername = String(config.telegramBotUsername || 'docu_me_bot').replace(/^@/, '');
+        const paidBotUrl = `https://t.me/${botUsername}?start=paid_${order.orderToken}`;
+        if (isPaidOrBeyond(order.status)) {
+          res.writeHead(302, { Location: paidBotUrl });
+          res.end();
+          return;
+        }
+        if (!config.wayforpay?.enabled) {
+          sendHtml(res, 503, '<h1>Онлайн-оплата тимчасово недоступна</h1>');
+          return;
+        }
+        const publicBase = String(config.webappBaseUrl || '').replace(/\/+$/, '');
+        const html = renderWayForPayCheckoutPage(order, {
+          merchantAccount: config.wayforpay.merchantAccount,
+          secretKey: config.wayforpay.secretKey,
+          domain: config.wayforpay.domain || 'do-cu.me',
+          serviceUrl: `${publicBase}/api/v1/webhooks/wayforpay`,
+          returnUrl: paidBotUrl,
+        });
+        sendHtml(res, 200, html);
         return;
       }
 
@@ -87,6 +136,42 @@ export function createHttpServer({ config, store, siteWebhookHandler, botRouter,
 
       if (req.method === 'POST' && urlPath.startsWith('/api/v1/webhooks/')) {
         const routeName = urlPath.slice('/api/v1/webhooks/'.length);
+
+        if (routeName === 'wayforpay') {
+          if (!config.wayforpay?.enabled) {
+            sendJson(res, 503, { ok: false, error: 'WayForPay is not configured' });
+            return;
+          }
+          const rawBody = await readRawBody(req);
+          const payload = parseWayForPayBody(rawBody, req.headers['content-type']);
+          if (!verifyCallbackSignature(config.wayforpay.secretKey, payload)) {
+            sendJson(res, 401, { ok: false, error: 'Invalid WayForPay signature' });
+            return;
+          }
+          if (payload.transactionStatus === 'Approved') {
+            const orderId = extractOrderIdFromReference(payload.orderReference);
+            const order =
+              (siteWebhookHandler?.orderService?.getOrderById &&
+                (await siteWebhookHandler.orderService.getOrderById(orderId))) ||
+              (store?.getById ? await store.getById(orderId) : null);
+            if (order) {
+              const paidTs = Number(payload.processingDate) || Math.floor(Date.now() / 1000);
+              await siteWebhookHandler.handleEvent('order-paid', {
+                event: 'order.paid',
+                event_id: `wfp_${payload.orderReference}_${payload.authCode || 'ok'}`,
+                order_id: order.orderId,
+                order_token: order.orderToken,
+                status: 'paid',
+                payment_id: `wfp_${payload.authCode || payload.orderReference}`,
+                paid_at: new Date(paidTs * 1000).toISOString(),
+                amount: order.amount,
+                currency: order.currency,
+              });
+            }
+          }
+          sendJson(res, 200, buildCallbackAck(config.wayforpay.secretKey, payload.orderReference));
+          return;
+        }
 
         if (routeName === 'telegram') {
           if (config.telegramWebhookSecret) {

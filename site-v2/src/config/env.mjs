@@ -27,6 +27,12 @@ export function loadConfig(env = process.env) {
     siteApiKey: String(env.SITE_API_KEY || '').trim(),
     enableTestPayment: toBool(env.ENABLE_TEST_PAYMENT, true),
     supportEmail: String(env.SUPPORT_EMAIL || 'support@do-cu.me').trim(),
+    wayforpay: {
+      merchantAccount: String(env.WAYFORPAY_MERCHANT_ACCOUNT || '').trim(),
+      secretKey: String(env.WAYFORPAY_SECRET_KEY || '').trim(),
+      domain: String(env.WAYFORPAY_DOMAIN || 'do-cu.me').trim(),
+      enabled: Boolean(String(env.WAYFORPAY_MERCHANT_ACCOUNT || '').trim() && String(env.WAYFORPAY_SECRET_KEY || '').trim()),
+    },
     legalMeta: loadLegalMeta(env),
   };
 }

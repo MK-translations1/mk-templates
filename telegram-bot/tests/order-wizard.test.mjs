@@ -121,7 +121,7 @@ test('OrderWizard runs full in-bot order flow: /start -> lang -> docs -> NZ/PB -
     },
   });
 
-  // 4. Extras step: passport + NZ (800), birth + PB (600)
+  // 4. Extras step: passport + NZ (200), birth + PB (100)
   await router.handleUpdate({
     update_id: 6,
     callback_query: {
@@ -171,7 +171,7 @@ test('OrderWizard runs full in-bot order flow: /start -> lang -> docs -> NZ/PB -
     message: { message_id: 3, from: user, chat: { id: 1001, type: 'private' }, text: 'vitalii@example.com' },
   });
   const confirmPrompt = telegram.sentMessages.at(-1);
-  assert.match(confirmPrompt.text, /2400/);
+  assert.match(confirmPrompt.text, /1100/);
   assert.equal(confirmPrompt.replyMarkup.inline_keyboard.flat().some((b) => b.callback_data === 'wiz:confirm'), true);
 
   // 6. Confirm order -> creates TG-XXXX order, manager topic, Zoho record, and shows payment + test pay button
@@ -189,10 +189,10 @@ test('OrderWizard runs full in-bot order flow: /start -> lang -> docs -> NZ/PB -
   assert.equal(orders.length, 1);
   const created = orders[0];
   assert.match(created.orderId, /^TG-/);
-  assert.equal(created.amount, 2400);
+  assert.equal(created.amount, 1100);
   assert.equal(created.customer.consentAccepted, true);
   assert.equal(telegram.createdTopics.length, 1);
-  assert.equal(zohoCalls.some((c) => c.op === 'upsert' && c.orderId === created.orderId && c.amount === 2400), true);
+  assert.equal(zohoCalls.some((c) => c.op === 'upsert' && c.orderId === created.orderId && c.amount === 1100), true);
 
   const createdMsg = telegram.sentMessages.at(-1);
   assert.equal(

@@ -7,7 +7,7 @@
 - Ветка **«Связаться с менеджером»** (`?start=mgr_<token>`): создаёт отдельный топик заказа в рабочей супергруппе менеджмента, пересылает диалог в обе стороны и показывает кнопку оплаты прямо в чате.
 - Ветка **«После оплаты»** (`?start=paid_<token>` или оплата из ветки менеджера): **гибридный сбор документов** — нативное окно **Telegram Mini App** (`📤 Відкрити вікно завантаження`, до 50 МБ, мультизагрузка страниц по каждому документу корзины, превью, удаление, поле комментария переводчику) + **живая карточка-чек-лист в чате** (переключение слотов, `🗑 Видалити останній`, без спама сообщениями). При наличии **НЗ** (и опционально **ПБ** через `DELIVERY_REQUIRE_FOR_PB=true`) запрашивает данные доставки (Новая Почта / самовывоз) и отправляет карточку + переименованные вложения в **Zoho CRM**.
 - Прямой вход с шапки/подвала сайта (`?start=direct`): сразу открывает консультационный топик с менеджером без требования email.
-- **Полноценное оформление заказа прямо в боте (`/start` → «🛒 Оформити замовлення в боті» или `/new`):** выбор языка → мультивыбор документов → НЗ (`800 ₴`) / ПБ (`600 ₴`) → Email и согласие → создание сделки в Zoho CRM и ветки в группе `Docu` (+ опциональная кнопка тестовой оплаты при `ENABLE_TEST_PAYMENT_BUTTON=true`). Все цены и услуги меняются централизованно в одном файле [src/config/catalog.json](file:///Volumes/Extreme%20SSD/Localica/Docume%20mk-templates/telegram-bot/src/config/catalog.json).
+- **Полноценное оформление заказа прямо в боте (`/start` → «🛒 Оформити замовлення в боті» или `/new`):** выбор языка → мультивыбор документов → НЗ (`200 ₴`) / ПБ (`100 ₴`) → Email и согласие → создание сделки в Zoho CRM и ветки в группе `Docu` (+ опциональная кнопка тестовой оплаты при `ENABLE_TEST_PAYMENT_BUTTON=true`). Все цены и услуги меняются централизованно в одном файле [src/config/catalog.json](src/config/catalog.json).
 - Поддерживает цветные нативные кнопки **Telegram Bot API 9.4+** (`style`: `success` / `primary` / `danger`) и готов к встраиванию в корпоративный контур **Managed Bots (Bot API 9.6+)**.
 
 ---
@@ -24,7 +24,7 @@ telegram-bot/
 │   ├── index.mjs                      # Точка входа: HTTP, Telegram polling/webhook, graceful shutdown
 │   ├── config/
 │   │   ├── env.mjs                    # Загрузка .env и валидация конфигурации
-│   │   └── catalog.json               # Единый конструктор прайса (языки, документы, НЗ=800, ПБ=600)
+│   │   └── catalog.json               # Единый конструктор прайса (документ=400, НЗ=200, ПБ=100)
 │   ├── domain/
 │   │   ├── order-states.mjs           # Статусы FSM и матрица допустимых переходов + фича-флаги НЗ/ПБ
 │   │   ├── catalog-service.mjs        # Расчёт цен корзины и позиций заказа из catalog.json
@@ -36,7 +36,7 @@ telegram-bot/
 │   │   └── upload-store.mjs           # Безопасное хранение файлов, загруженных через Mini App
 │   ├── webapp/
 │   │   ├── init-data-auth.mjs         # Проверка HMAC-SHA256 подписи Telegram.WebApp.initData
-│   │   ├── upload-page.mjs            # UI окна загрузки в стиле DOCU (Main.dc.html)
+│   │   ├── upload-page.mjs            # UI окна загрузки в стиле DOCU (единая кнопка отправки без tg.MainButton)
 │   │   └── webapp-handler.mjs         # API /webapp/upload, /api/v1/webapp/order|upload|files|submit
 │   ├── integrations/
 │   │   ├── webhook-auth.mjs           # Проверка HMAC-SHA256 подписи и/или Bearer-токена
@@ -109,8 +109,8 @@ Health-эндпоинты для Coolify:
   - `SITE_API_KEY` (для резервного `GET /api/v1/orders/<order_token>`)
   - `SITE_WEBHOOK_SECRET`
 
-### Блок В: Подключение Zoho CRM (актуальный статус на 15.12.2026)
-- **Статус подключения:** OAuth2 **Self Client** (`ZOHO_REGION=eu`) настроен как для боевой `MK Translations`, так и для изолированной песочницы **`Sandbox (Test AI)`**. Сейчас на локальном сервере включён **`ZOHO_ENABLED=true` и `ZOHO_ENV=sandbox`** — все тестовые заказы и нажатия кнопок в `@docu_me_bot` в реальном времени уходят **только в песочницу `https://crmsandbox.zoho.eu`**, а боевая `MK Translations` физически изолирована (и защищена проверкой `DOMAIN_TOKEN_MISMATCH`).
+### Блок В: Подключение Zoho CRM (актуальный статус на 25.12.2026)
+- **Статус подключения:** OAuth2 **Self Client** (`ZOHO_REGION=eu`) настроен как для боевой `MK Translations`, так и для изолированной песочницы **`Sandbox (Test AI)`**. С **25.12.2026** на продакшен-сервере VPS включён боевой режим **`ZOHO_ENABLED=true` и `ZOHO_ENV=production`** (`MK Translations`, `https://www.zohoapis.eu`, источник **`Бот DOCU`** в `Deals.field` и `Contacts.field8`, ссылки ведут на `https://crm.zoho.eu/crm/tab/Potentials/{id}`). Локальный `telegram-bot/.env` по-прежнему оставлен на `sandbox` для безопасной локальной разработки.
 - **Переключатель режимов (`ZOHO_ENABLED` + `ZOHO_ENV` в `telegram-bot/.env`):**
   - `ZOHO_ENABLED=false` — локальный `dry-run` (ни одного запроса в Zoho);
   - `ZOHO_ENABLED=true` + `ZOHO_ENV=sandbox` — живая запись только в **`Sandbox (Test AI)`** (`https://crmsandbox.zoho.eu`);
@@ -119,7 +119,7 @@ Health-эндпоинты для Coolify:
 - **Результаты аудита реальной структуры `mk_translations` (`Contacts` → `Deals` → `Attachments`) — заложено в [src/integrations/zoho-mapper.mjs](src/integrations/zoho-mapper.mjs):**
   1. **Обязательное связывание `Contacts` → `Deals`:** так как в макете `Deals` поле `Contact_Name` обязательное, бот сначала находит или создаёт контакт в `Contacts`, а затем привязывает к нему сделку.
   2. **Умная автоподстановка без доставки:** если клиент не заказывает доставку (нет ФИО Новой Почты) и в Telegram не указана фамилия, бот записывает `First_Name = <имя в TG или "Клієнт">` и **`Last_Name = "DOCU #<orderId>"`** — менеджер сразу находит нужную ветку в группе `Docu` по номеру заказа.
-  3. **Точный маппинг `Deals`:** передаются обязательные `Deal_Name`, `Contact_Name`, `Pipeline` (`Воронка продажів`), украинские `Stage` (`Новий лід`, `Лід в роботі`, `Замовлення в роботі`, `Успішна угода`, `Програна угода`), сумма в `field91` («Очікувана сума замовлення») и `Amount`, номер заказа в `Order_Number` («Номер D») и `field87` («Номер замовлення»), детали заказа и строка `Статус оплати` в `Order_Info`, условия/статус оплаты в `field80` («Умови оплати»), теги (`Оплачено` / `Очікує оплати` / `Скасовано` / `Повернення`) в `Tag`, комментарий переводчику в `field52`, `Product_Type = "Переклад"`, `Service_Subtype = "Нотаріальне засвідчення" / "Особисті документи"`, `field1 = "Telegram bot"`, `Contact_Type = "B2C"`. Кастомное поле `Order_ID` опционально (если `ZOHO_ORDER_ID_FIELD=` пусто, дедупликация идёт по `Deal_Name` префиксу `DOCU #<orderId>`).
+  3. **Точный маппинг `Deals` и `Contacts`:** передаются обязательные `Deal_Name`, `Contact_Name`, `Pipeline` (`Воронка продажів`), украинские `Stage` (`Новий лід`, `Лід в роботі`, `Замовлення в роботі`, `Успішна угода`, `Програна угода`), сумма в `field91` («Очікувана сума замовлення») и `Amount`, номер заказа в `Order_Number` («Номер D») и `field87` («Номер замовлення»), детали заказа и строка `Статус оплати` в `Order_Info`, условия/статус оплаты в `field80` («Умови оплати»), теги (`Оплачено` / `Очікує оплати` / `Скасовано` / `Повернення`) в `Tag`, комментарий переводчику в `field52`, `Product_Type = "Переклад"`, `Service_Subtype = "Нотаріальне засвідчення" / "Особисті документи"`, **`field = "Бот DOCU"` («Джерело» в Deals) и `field8 = "Бот DOCU"` («Джерело» в Contacts)**, `field1 = "Telegram bot"`, `Contact_Type = "B2C"`. Кастомное поле `Order_ID` опционально (если `ZOHO_ORDER_ID_FIELD=` пусто, дедупликация идёт по `Deal_Name` префиксу `DOCU #<orderId>`).
   4. **Защита от `RECORD_IN_BLUEPRINT`:** при `PUT`-обновлении существующей сделки, если Zoho Blueprint «Угоди» блокирует изменение `Stage` (`HTTP 400 RECORD_IN_BLUEPRINT`), клиент автоматически повторяет `PUT` без `Stage`, сохраняя обновлённый статус оплаты, тег, состав заказа и вложения.
   5. **Изоляция Sandbox:** отдельный токен для портала Sandbox `Test AI` хранится в `ZOHO_SANDBOX_REFRESH_TOKEN`, не перезаписывая продакшен-ключи `MK Translations`.
 
@@ -138,10 +138,10 @@ Health-эндпоинты для Coolify:
 
 ### 5.1. Как менять цены и услуги без правки кода
 Все услуги, языки и доплаты вынесены в единый конфиг [src/config/catalog.json](src/config/catalog.json) (путь можно переопределить переменной `CATALOG_PATH`):
-- **Тестовые тарифы (актуально на 15.12.2026):**
-  - Базовый перевод каждого из 5 документов MVP (*Паспорт (книжечка)*, *Свідоцтво про народження*, *Свідоцтво про шлюб*, *Диплом*, *Резерв+*): `500 UAH` (`documents[].basePrice`, опционально `langPrices` для отдельных языков).
-  - Нотаріальне засвідчення (**НЗ**): `+800 UAH` (`addons.notarization.price`).
-  - Печатка бюро (**ПБ**): `+600 UAH` (`addons.bureau_stamp.price`).
+- **Актуальные тарифы (обновлено 23.12.2026):**
+  - Базовый перевод каждого из 5 документов MVP (*Паспорт (книжечка)*, *Свідоцтво про народження*, *Свідоцтво про шлюб*, *Диплом*, *Резерв+*): `400 UAH` (`documents[].basePrice`, опционально `langPrices` для отдельных языков).
+  - Нотаріальне засвідчення (**НЗ**): `+200 UAH` (`addons.notarization.price`).
+  - Печатка бюро (**ПБ**): `+100 UAH` (`addons.bureau_stamp.price`).
   - Языки: *Англійська*, *Німецька*, *Польська* (`languages[]`).
 - Расчётный сервис [src/domain/catalog-service.mjs](src/domain/catalog-service.mjs) подставляет эти значения во все экраны мастера заказа, итоговую сумму, топики менеджеров и сделки Zoho CRM.
 
@@ -149,7 +149,7 @@ Health-эндпоинты для Coolify:
 Реализован в [src/bot/order-wizard.mjs](src/bot/order-wizard.mjs) и запускается через `/start` → **«🛒 Оформити замовлення в боті»** или команду **`/new`**:
 1. **Крок 1/4 — Мова перекладу:** выбор языка (`Англійська`, `Німецька`, `Польська`) или кнопка `Інша мова` (сразу создаёт консультационный топик с менеджером).
 2. **Крок 2/4 — Вибір документів:** мультивыбор нужных документов из `catalog.json` с пересчётом суммы на лету.
-3. **Крок 3/4 — Засвідчення НЗ / ПБ:** включение тумблеров **НЗ (`+800 ₴`)** и **ПБ (`+600 ₴`)** по каждому выбранному документу.
+3. **Крок 3/4 — Засвідчення НЗ / ПБ:** включение тумблеров **НЗ (`+200 ₴`)** и **ПБ (`+100 ₴`)** по каждому выбранному документу.
 4. **Крок 4/4 — Email і підтвердження:** ввод и валидация Email → экран сводки → кнопка **«✅ Погоджуюсь з умовами та оформлюю»**.
 5. **Результат:** создаётся заказ `#TG-XXXX` (в статусе `AWAITING_PAYMENT`), открывается ветка в закрытой группе `Docu`, выполняется upsert в Zoho CRM. Клиент получает кнопку оплаты на сайте `💳 Оплатити зараз` и `💬 Поставити питання менеджеру` *(в dev-контуре при `ENABLE_TEST_PAYMENT_BUTTON=true` также видна кнопка `🧪 Тестова оплата (симуляція)`, которая переводит заказ в `PAID` и сразу открывает загрузку документов)*.
 
@@ -167,7 +167,7 @@ Health-эндпоинты для Coolify:
   - `SITE_API_BASE_URL=https://do-cu.me/api/v1` (WordPress REST namespace `docu/v1`, маршрут `/api/v1/orders/{token}`)
   - **Хостинг и стек `do-cu.me` (проверено 22.12.2026):** перенесён с GitHub Pages на **Hosting Ukraine (`ukraine.com.ua`, UA, `AS200000`)**, DNS `ns13.inhostedns.com` / `ns23.inhostedns.net` / `ns33.inhostedns.org`, веб-сервер `nginx` + **WordPress** (`wp-json`).
   - `SITE_API_KEY` и `SITE_WEBHOOK_SECRET` синхронизированы с `https://do-cu.me` через секреты Coolify.
-- **Временный прототип витрины `site-v2`:** сервис `docume-site-v2` (`https://docu-v2.mk-group.duckdns.org`) **остановлен 22.12.2026** после переключения бота на `https://do-cu.me/`. Исходники, тесты (`14/14`), юридические страницы (`/offer`, `/privacy`, `/terms`), Docker-образ и том данных сохранены в архиве — см. [site-v2/README.md](../site-v2/README.md).
+- **Параллельная витрина `site-v2`:** резервная витрина `docume-site-v2` (`https://docu-v2.mk-group.duckdns.org`) **поставлена на паузу 23.12.2026** (конфигурация и данные сохранены на VPS для быстрого повторного запуска). Основной сайт проекта — `https://do-cu.me/`. Подробнее — в [site-v2/README.md](../site-v2/README.md).
 - **Готовые публичные URL:**
   - Healthcheck: `https://docu.mk-group.duckdns.org/api/health/live` и `/api/health/ready`
   - Mini App загрузки документов: `https://docu.mk-group.duckdns.org/webapp/upload`
@@ -178,7 +178,7 @@ Health-эндпоинты для Coolify:
     - `https://docu.mk-group.duckdns.org/api/v1/webhooks/order-cancelled`
   - **Боевой `SITE_WEBHOOK_SECRET`:** ротация выполнена **22.12.2026** (256-bit / 64 hex; временный dev-ключ отозван). Значение хранится **только** в секретах Coolify и локальном `telegram-bot/.env` (под `.gitignore`) — в публичный git не коммитится.
   - **Боевой `SITE_API_KEY` (`DOCU_SITE_API_KEY` от админа сайта):** обновлён **22.12.2026**. Используется ботом в `Authorization: Bearer <SITE_API_KEY>` для резервного `GET {SITE_API_BASE_URL}/orders/{order_token}`. Хранится **только** в секретах Coolify и локальном `telegram-bot/.env` — в публичный git не коммитится.
-  - Целевой URL callback для WayForPay (`serviceUrl`): `https://docu.mk-group.duckdns.org/api/v1/webhooks/wayforpay`
+  - **Реальная оплата WayForPay Purchase (подключено 23.12.2026):** `GET /pay/:token` формирует авто-отправляемую форму `POST https://secure.wayforpay.com/pay` (`HMAC_MD5`), callback `POST /api/v1/webhooks/wayforpay` проверяет подпись, отвечает подписанным `{"status":"accept",...}`, переводит заказ в `AWAITING_DOCS`, обновляет Zoho CRM и присылает кнопку Mini App. Переменные `WAYFORPAY_MERCHANT_ACCOUNT`, `WAYFORPAY_SECRET_KEY`, `WAYFORPAY_DOMAIN` хранятся **только** в секретах Coolify и локальном `telegram-bot/.env` (`ENABLE_TEST_PAYMENT_BUTTON=false`).
 
 ### Обновление кода на VPS
 ```bash

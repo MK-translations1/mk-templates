@@ -109,9 +109,54 @@ test('GET / renders full-viewport hero CSS and updated final CTA copy', async ()
     assert.ok(html.includes('min-height:calc(100svh - 84px)'), 'Expected desktop 100svh hero rule');
     assert.ok(html.includes('min-height:calc(100svh - 70px)'), 'Expected mobile 100svh hero rule');
     assert.ok(html.includes('justify-content:center'), 'Expected vertical flex centering on hero');
+    assert.ok(html.includes('#catalog .intro h1{font-size:clamp(48px,5.6vw,84px);line-height:1.08;font-weight:700;letter-spacing:-.02em}'), 'Expected H1 hierarchy & Cyrillic-safe tracking');
+    assert.ok(html.includes('#catalog .intro h1 em{display:inline-block;margin-top:.08em;font-size:.74em;line-height:1.12;letter-spacing:-.01em}'), 'Expected H1 em subordinate to H1');
+    assert.ok(html.includes('.new-section h2,#final-cta h2{font-size:clamp(34px,3.8vw,56px);line-height:1.12;font-weight:650;letter-spacing:-.02em}'), 'Expected H2 hierarchy & Cyrillic-safe tracking');
+    assert.ok(html.includes('#how .journey-card h3{font-size:clamp(20px,1.8vw,26px);line-height:1.25;letter-spacing:-.015em}'), 'Expected H3 hierarchy & Cyrillic-safe tracking');
     assert.ok(html.includes('Переклад онлайн,<br>готовий до подачі'), 'Expected updated final CTA headline');
     assert.ok(html.includes('>Замовити переклад</button>'), 'Expected updated final CTA button');
     assert.ok(!html.includes('Поки ти живеш'), 'Old cliché CTA headline should be removed');
+    assert.ok(html.includes('const rates=[400,400,400,400,400],fees=[200,100]'), 'Expected updated JS pricing rates');
+    assert.ok(html.includes('<strong>+200 ₴</strong>'), 'Expected updated NZ fee label');
+    assert.ok(html.includes('<strong>+100 ₴</strong>'), 'Expected updated PB fee label');
+    assert.ok(!html.includes('<strong>+350 ₴</strong>'), 'Old NZ fee label should be removed');
+    assert.ok(!html.includes('<strong>+70 ₴</strong>'), 'Old PB fee label should be removed');
+  } finally {
+    await app.close();
+  }
+});
+
+test('GET /favicon.svg, /assets/logo-docu-me.svg and pages serve the blue SVG DOCU.ME logo', async () => {
+  const app = await startTestServer();
+  try {
+    const favRes = await fetch(`${app.baseUrl}/favicon.svg`);
+    assert.equal(favRes.status, 200);
+    assert.equal(favRes.headers.get('content-type'), 'image/svg+xml; charset=utf-8');
+    const favSvg = await favRes.text();
+    assert.ok(favSvg.includes('#2445D6'));
+    assert.ok(favSvg.includes('#111E5C'));
+    assert.ok(favSvg.includes('M19 11.8Q'));
+
+    const logoRes = await fetch(`${app.baseUrl}/assets/logo-docu-me.svg`);
+    assert.equal(logoRes.status, 200);
+    assert.equal(logoRes.headers.get('content-type'), 'image/svg+xml; charset=utf-8');
+    const logoSvg = await logoRes.text();
+    assert.ok(logoSvg.includes('#2445D6'));
+    assert.ok(logoSvg.includes('#111E5C'));
+    assert.ok(logoSvg.includes('DOCU'));
+    assert.ok(logoSvg.includes('ME'));
+
+    const indexHtml = await (await fetch(`${app.baseUrl}/`, { headers: { 'Accept-Encoding': 'identity' } })).text();
+    assert.ok(indexHtml.includes('<link rel="icon" type="image/svg+xml" href="/favicon.svg">'));
+    assert.ok(indexHtml.includes('#111E5C'));
+    assert.ok(indexHtml.includes('M19 11.8Q'));
+    assert.ok(indexHtml.includes('<span class="logo-word">DOCU<span class="logo-dot">.</span>ME</span>'));
+    assert.ok(!indexHtml.includes('M2 2h15a17 17 0 0 1 0 34H2z'));
+
+    const offerHtml = await (await fetch(`${app.baseUrl}/offer`)).text();
+    assert.ok(offerHtml.includes('<link rel="icon" type="image/svg+xml" href="/favicon.svg">'));
+    assert.ok(offerHtml.includes('M19 11.8Q'));
+    assert.ok(offerHtml.includes('<span class="logo-word">DOCU<span class="logo-dot">.</span>ME</span>'));
   } finally {
     await app.close();
   }

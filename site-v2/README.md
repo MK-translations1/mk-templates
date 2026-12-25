@@ -2,7 +2,7 @@
 
 Изолированный Node.js 22+ (ESM, без внешних зависимостей) сервис витрины `DOCU-premium-motion.html` с полноценным бэкендом заказов, тестовой оплатой WayForPay и живой двусторонней интеграцией с `@docu_me_bot` и Zoho CRM (Sandbox).
 
-> **Статус (22.12.2026): ОСТАНОВЛЕН (сохранён как прототип).** Боевой `@docu_me_bot` переключён на основной сайт админа `https://do-cu.me/`. Исходный код (`site-v2/`), тесты (`14/14`), юридические страницы (`/offer`, `/privacy`, `/terms`), Docker-образ `docume-v2-site:latest`, том `/data/docume-site-v2/data` и сервис Coolify `docume-site-v2` сохранены в архиве для возможного повторного запуска.
+> **Статус (23.12.2026): НА ПАУЗЕ (ОСТАНОВЛЕН).** Резервный сайт `docume-site-v2` остановлен на VPS (конфигурация Coolify, ключи WayForPay и том данных `/data/docume-site-v2/data` сохранены для повторного запуска). Основной сайт проекта — `https://do-cu.me/`, бот `@docu_me_bot` продолжает работать в штатном режиме.
 
 ## Архитектура
 ```text
@@ -74,7 +74,9 @@ npm start
 - **Сервис бота:** `docume-bot`
 - **URL сайта:** https://docu-v2.mk-group.duckdns.org
 - **URL бота:** https://docu.mk-group.duckdns.org
-- **Безопасность:** общий боевой `SITE_WEBHOOK_SECRET` (HMAC-SHA256, 64 hex, ротация **22.12.2026**; временный dev-ключ отозван) и `SITE_API_KEY` (Bearer, `DOCU_SITE_API_KEY`, обновлён **22.12.2026**) хранятся **только** в секретах Coolify (в публичный git не коммитятся).
+- **Актуальный единый прайс (обновлено 23.12.2026):** перевод любого документа — `400 UAH`, НЗ — `+200 UAH`, ПБ — `+100 UAH` (синхронизирован с `telegram-bot/src/config/catalog.json`).
+- **Безопасность:** общий боевой `SITE_WEBHOOK_SECRET` (HMAC-SHA256, 64 hex, ротация **22.12.2026**; временный dev-ключ отозван), `SITE_API_KEY` (Bearer, `DOCU_SITE_API_KEY`, обновлён **22.12.2026**) и ключи **WayForPay Purchase** (`WAYFORPAY_MERCHANT_ACCOUNT`, `WAYFORPAY_SECRET_KEY`, `WAYFORPAY_DOMAIN`, подключено **23.12.2026**; `ENABLE_TEST_PAYMENT=false`) хранятся **только** в секретах Coolify (в публичный git не коммитятся).
+- **Маршруты оплаты WayForPay:** `GET /pay/:token` (авто-форма `POST https://secure.wayforpay.com/pay`) и `POST /api/v1/webhooks/wayforpay` (`HMAC_MD5`, подписанный ответ `accept`, защита от повторной оплаты).
 - **Повторный запуск прототипа (при необходимости):**
   ```bash
   cd /data/coolify/services/<SITE_V2_SERVICE_UUID> && docker compose up -d

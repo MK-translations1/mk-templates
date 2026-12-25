@@ -31,7 +31,7 @@ export function renderUploadPage() {
       font-family: 'Manrope', system-ui, -apple-system, sans-serif;
       background: var(--bg);
       color: var(--ink);
-      padding-bottom: 96px;
+      padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
     }
     .wrap { max-width: 560px; margin: 0 auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
     .header {
@@ -121,7 +121,7 @@ export function renderUploadPage() {
     .footer-bar {
       position: fixed; left: 0; right: 0; bottom: 0;
       background: rgba(246,244,239,0.95); backdrop-filter: blur(8px);
-      border-top: 1px solid var(--border); padding: 12px 16px;
+      border-top: 1px solid var(--border); padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
     }
     .submit-btn {
       width: 100%; max-width: 528px; margin: 0 auto; display: block;
@@ -175,7 +175,11 @@ export function renderUploadPage() {
   <script>
     (function () {
       const tg = window.Telegram && window.Telegram.WebApp;
-      if (tg) { tg.ready(); tg.expand(); }
+      if (tg) {
+        tg.ready();
+        tg.expand();
+        if (tg.MainButton) tg.MainButton.hide();
+      }
 
       const qs = new URLSearchParams(window.location.search);
       const token = qs.get('token') || '';
@@ -204,11 +208,6 @@ export function renderUploadPage() {
         const label = '✅ Надіслати документи на переклад (' + total + ')';
         el('submitBtn').textContent = label;
         el('submitBtn').disabled = isBusy || !order || total === 0;
-        if (tg && tg.MainButton) {
-          tg.MainButton.setText(label);
-          if (order && total > 0 && !isBusy) { tg.MainButton.show(); tg.MainButton.enable(); }
-          else { tg.MainButton.hide(); }
-        }
       };
 
       const render = () => {
@@ -367,7 +366,6 @@ export function renderUploadPage() {
       };
 
       el('submitBtn').onclick = submitAll;
-      if (tg && tg.MainButton) { tg.MainButton.onClick(submitAll); }
 
       api('/api/v1/webapp/order?token=' + encodeURIComponent(token))
         .then((res) => { order = res.order; render(); })

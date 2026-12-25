@@ -6,6 +6,13 @@ import zlib from 'node:zlib';
 import { loadLegalMeta } from '../config/legal-meta.mjs';
 import { renderLegalPageByPath } from './legal/index.mjs';
 import { renderOrderPage, renderPayPage } from './pages.mjs';
+import {
+  buildCallbackAck,
+  extractOrderIdFromReference,
+  parseWayForPayBody,
+  renderWayForPayCheckoutPage,
+  verifyCallbackSignature,
+} from '../integrations/wayforpay.mjs';
 
 const SECURITY_HEADERS = Object.freeze({
   'X-Content-Type-Options': 'nosniff',
@@ -85,9 +92,17 @@ export function createSiteServer({ publicDir, orderService = null, config = {} }
   const bridgePath = path.join(publicDir, 'site-v2-bridge.js');
   const bridgeJs = fs.existsSync(bridgePath) ? fs.readFileSync(bridgePath) : null;
 
+  const faviconPath = path.join(publicDir, 'favicon.svg');
+  const faviconSvg = fs.existsSync(faviconPath) ? fs.readFileSync(faviconPath) : null;
+
+  const logoPath = path.join(publicDir, 'logo-docu-me.svg');
+  const logoSvg = fs.existsSync(logoPath) ? fs.readFileSync(logoPath) : null;
+
   const enableTestPayment = config.enableTestPayment ?? true;
   const siteApiKey = String(config.siteApiKey || '').trim();
   const supportEmail = String(config.supportEmail || 'support@do-cu.me').trim();
+  const wayforpay = config.wayforpay || { enabled: false };
+  const siteBaseUrl = String(config.siteBaseUrl || 'https://docu-v2.mk-group.duckdns.org').replace(/\/+$/, '');
   const legalMeta = loadLegalMeta(process.env, config.legalMeta || {});
 
   const server = http.createServer(async (req, res) => {
@@ -114,6 +129,7 @@ export function createSiteServer({ publicDir, orderService = null, config = {} }
               ordersInStore: orderService?.store?.size?.() ?? 0,
               botWebhookConfigured: Boolean(orderService?.botClient?.isConfigured?.()),
               testPaymentEnabled: Boolean(enableTestPayment),
+              wayforpayConfigured: Boolean(wayforpay?.enabled),
             },
             method
           );
@@ -128,6 +144,28 @@ export function createSiteServer({ publicDir, orderService = null, config = {} }
             'Cache-Control': 'public, max-age=300',
           });
           res.end(method === 'HEAD' ? undefined : bridgeJs);
+          return;
+        }
+
+        if (urlPath === '/favicon.svg' && faviconSvg) {
+          res.writeHead(200, {
+            ...SECURITY_HEADERS,
+            'Content-Type': 'image/svg+xml; charset=utf-8',
+            'Content-Length': faviconSvg.length,
+            'Cache-Control': 'public, max-age=86400',
+          });
+          res.end(method === 'HEAD' ? undefined : faviconSvg);
+          return;
+        }
+
+        if (urlPath === '/assets/logo-docu-me.svg' && logoSvg) {
+          res.writeHead(200, {
+            ...SECURITY_HEADERS,
+            'Content-Type': 'image/svg+xml; charset=utf-8',
+            'Content-Length': logoSvg.length,
+            'Cache-Control': 'public, max-age=86400',
+          });
+          res.end(method === 'HEAD' ? undefined : logoSvg);
           return;
         }
 
@@ -219,17 +257,66 @@ export function createSiteServer({ publicDir, orderService = null, config = {} }
             res.end();
             return;
           }
+          if (wayforpay?.enabled) {
+            const wfpHtml = renderWayForPayCheckoutPage(order, {
+              merchantAccount: wayforpay.merchantAccount,
+              secretKey: wayforpay.secretKey,
+              domain: wayforpay.domain || 'do-cu.me',
+              serviceUrl: `${siteBaseUrl}/api/v1/webhooks/wayforpay`,
+              returnUrl: links.orderUrl,
+            });
+            sendHtml(res, 200, wfpHtml, method);
+            return;
+          }
           sendHtml(res, 200, renderPayPage(order, links, { enableTestPayment }), method);
           return;
         }
       }
 
       if (method === 'POST' && orderService) {
+        if (urlPath === '/api/v1/webhooks/wayforpay') {
+          if (!wayforpay?.enabled) {
+            sendJson(res, 503, { ok: false, error: 'WayForPay is not configured' });
+            return;
+          }
+          const rawBody = await new Promise((resolve, reject) => {
+            const chunks = [];
+            let total = 0;
+            req.on('data', (chunk) => {
+              total += chunk.length;
+              if (total > MAX_JSON_BYTES) {
+                reject(Object.assign(new Error('Payload too large'), { statusCode: 413 }));
+                req.resume();
+                return;
+              }
+              chunks.push(chunk);
+            });
+            req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+            req.on('error', reject);
+          });
+          const payload = parseWayForPayBody(rawBody, req.headers['content-type']);
+          if (!verifyCallbackSignature(wayforpay.secretKey, payload)) {
+            sendJson(res, 401, { ok: false, error: 'Invalid WayForPay signature' });
+            return;
+          }
+          if (payload.transactionStatus === 'Approved') {
+            const orderId = extractOrderIdFromReference(payload.orderReference);
+            const paidTs = Number(payload.processingDate) || Math.floor(Date.now() / 1000);
+            await orderService.confirmWayForPayPayment(orderId, {
+              paymentId: `wfp_${payload.authCode || payload.orderReference}`,
+              paidAt: new Date(paidTs * 1000).toISOString(),
+            });
+          }
+          sendJson(res, 200, buildCallbackAck(wayforpay.secretKey, payload.orderReference));
+          return;
+        }
+
         if (urlPath === '/api/orders') {
           const body = await readJsonBody(req);
           const result = await orderService.createOrder(body);
           sendJson(res, 201, {
             ok: true,
+            paymentMode: wayforpay?.enabled ? 'wayforpay' : 'test',
             order: result.contract,
             links: result.links,
             botSynced: result.botSynced,

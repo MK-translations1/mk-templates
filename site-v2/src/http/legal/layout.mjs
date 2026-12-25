@@ -62,6 +62,7 @@ export function renderLegalLayout({
 <meta name="color-scheme" content="light dark">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} — DOCU</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
   *{box-sizing:border-box}
   html{--blue:#2445d6;--ink:#111827;--muted:#545c6d;--line:#e4e6eb;--paper:#f6f4ef;--surface:#fff;--bg:#f6f7fc;--ph-bg:#fef3c7;--ph-ink:#92400e;--tab-bg:#eef1ff}
@@ -74,9 +75,10 @@ export function renderLegalLayout({
   .wrap{width:min(92%,880px);margin:0 auto}
   header{background:var(--surface);border-bottom:1px solid var(--line)}
   .topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:72px;padding:10px 0;flex-wrap:wrap}
-  .logo{display:inline-flex;align-items:center;gap:6px;letter-spacing:-1.6px;font-size:26px;font-weight:850;color:var(--ink);text-decoration:none}
+  .logo{display:inline-flex;align-items:center;gap:8px;letter-spacing:.02em;font-size:22px;font-weight:800;color:var(--ink);text-decoration:none}
   .logo:hover{text-decoration:none}
-  .logo svg{width:32px;height:32px}
+  .logo svg{width:32px;height:32px;flex:none}
+  .logo-dot{color:var(--blue)}
   .header-actions{display:flex;align-items:center;gap:16px;font-size:15px;font-weight:500}
   .header-actions .back{color:var(--ink)}
   .legal-tabs{display:flex;flex-wrap:wrap;gap:8px;padding:24px 0 0}
@@ -107,7 +109,7 @@ export function renderLegalLayout({
 <body>
   <header>
     <div class="wrap topbar">
-      <a href="/" class="logo"><svg viewBox="0 0 38 38" aria-hidden="true"><path fill="#2445D6" d="M2 2h15a17 17 0 0 1 0 34H2z"/><path fill="#fff" d="M11 9h9l5 5v15H11z"/><path fill="#2445D6" d="M19 9v6h6zM14 19h8v1.7h-8zm0 4h6v1.7h-6z"/></svg>DOCU</a>
+      <a href="/" class="logo"><svg viewBox="0 0 38 38" aria-hidden="true"><path fill="#2445D6" d="M10.5 2H23l9 9v20.5a4.5 4.5 0 0 1-4.5 4.5h-17A4.5 4.5 0 0 1 6 31.5v-25A4.5 4.5 0 0 1 10.5 2Z"/><path fill="#111E5C" d="M23 2v6.5A2.5 2.5 0 0 0 25.5 11H32L23 2Z"/><path fill="#FFFFFF" d="M19 11.8Q19.8 18.7 26.7 19.5Q19.8 20.3 19 27.2Q18.2 20.3 11.3 19.5Q18.2 18.7 19 11.8Z"/></svg><span class="logo-word">DOCU<span class="logo-dot">.</span>ME</span></a>
       <div class="header-actions">
         <a class="back" href="/">← На головну</a>
         <a href="https://t.me/${esc(safeBot)}" target="_blank" rel="noopener">Написати в Telegram</a>

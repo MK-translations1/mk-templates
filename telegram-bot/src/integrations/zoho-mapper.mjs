@@ -136,6 +136,7 @@ export function buildContactPayload(order) {
   const payload = {
     First_Name: identity.firstName,
     Last_Name: identity.lastName,
+    field8: 'Бот DOCU',
     field9: 'Telegram bot',
     field10: 'Телеграм бот',
     Contact_Type: 'B2C',
@@ -213,6 +214,7 @@ export function buildDealPayload(order, options = {}) {
     Tag: [{ name: paymentMeta.paymentTag }],
     Product_Type: 'Переклад',
     Service_Subtype: hasNz ? 'Нотаріальне засвідчення' : 'Особисті документи',
+    field: 'Бот DOCU',
     field1: 'Telegram bot',
     Contact_Type: 'B2C',
   };

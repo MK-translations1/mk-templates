@@ -1,16 +1,16 @@
 {
   "currency": "UAH",
-  "pricingNote": "Тестові ціни (редагуються в одному файлі src/config/catalog.json)",
+  "pricingNote": "Актуальні ціни (редагуються в одному файлі src/config/catalog.json)",
   "addons": {
     "notarization": {
       "label": "Нотаріальне засвідчення",
       "shortLabel": "НЗ",
-      "price": 800
+      "price": 200
     },
     "bureau_stamp": {
       "label": "Печатка бюро",
       "shortLabel": "ПБ",
-      "price": 600
+      "price": 100
     }
   },
   "languages": [
@@ -22,31 +22,31 @@
     {
       "id": "passport",
       "title": "Паспорт (книжечка)",
-      "basePrice": 500,
+      "basePrice": 400,
       "langPrices": {}
     },
     {
       "id": "birth",
       "title": "Свідоцтво про народження",
-      "basePrice": 500,
+      "basePrice": 400,
       "langPrices": {}
     },
     {
       "id": "marriage",
       "title": "Свідоцтво про шлюб",
-      "basePrice": 500,
+      "basePrice": 400,
       "langPrices": {}
     },
     {
       "id": "diploma",
       "title": "Диплом",
-      "basePrice": 500,
+      "basePrice": 400,
       "langPrices": {}
     },
     {
       "id": "reserve",
       "title": "Резерв+",
-      "basePrice": 500,
+      "basePrice": 400,
       "langPrices": {}
     }
   ]

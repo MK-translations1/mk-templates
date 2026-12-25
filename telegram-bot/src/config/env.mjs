@@ -114,6 +114,14 @@ export function loadConfig(envFilePath = path.resolve(process.cwd(), '.env')) {
     webappBaseUrl: (merged.WEBAPP_BASE_URL || '').trim().replace(/\/+$/, ''),
     webappInitDataMaxAgeSeconds: toInt(merged.WEBAPP_INIT_DATA_MAX_AGE_SECONDS, 86400),
     maxWebappFileBytes: toInt(merged.MAX_WEBAPP_FILE_BYTES, 50 * 1024 * 1024),
+
+    // WayForPay Purchase checkout for in-bot orders (TG-XXXX)
+    wayforpay: {
+      merchantAccount: (merged.WAYFORPAY_MERCHANT_ACCOUNT || '').trim(),
+      secretKey: (merged.WAYFORPAY_SECRET_KEY || '').trim(),
+      domain: (merged.WAYFORPAY_DOMAIN || 'do-cu.me').trim(),
+      enabled: Boolean((merged.WAYFORPAY_MERCHANT_ACCOUNT || '').trim() && (merged.WAYFORPAY_SECRET_KEY || '').trim()),
+    },
   };
 }
 

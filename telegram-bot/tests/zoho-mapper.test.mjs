@@ -29,6 +29,7 @@ test('extractClientIdentity & buildContactPayload handle order WITHOUT delivery 
   assert.equal(contact.Email, 'vitalii@example.com');
   assert.equal(contact.Telegram, 'https://t.me/vit_k');
   assert.equal(contact.field4, '@vit_k');
+  assert.equal(contact.field8, 'Бот DOCU');
   assert.equal(contact.field9, 'Telegram bot');
   assert.equal(contact.field10, 'Телеграм бот');
   assert.equal(contact.Contact_Type, 'B2C');
@@ -47,6 +48,7 @@ test('extractClientIdentity & buildContactPayload handle order WITHOUT delivery 
   const fallbackContact = buildContactPayload(siteOrderNoTg);
   assert.equal(fallbackContact.First_Name, 'Клієнт');
   assert.equal(fallbackContact.Last_Name, 'DOCU #D-4821');
+  assert.equal(fallbackContact.field8, 'Бот DOCU');
 });
 
 test('extractClientIdentity parses Nova Poshta delivery name and phone when present', () => {
@@ -84,6 +86,8 @@ test('extractClientIdentity parses Nova Poshta delivery name and phone when pres
   assert.equal(deal.Currency, 'UAH');
   assert.equal(deal.Product_Type, 'Переклад');
   assert.equal(deal.Service_Subtype, 'Нотаріальне засвідчення');
+  assert.equal(contact.field8, 'Бот DOCU');
+  assert.equal(deal.field, 'Бот DOCU');
   assert.equal(deal.field1, 'Telegram bot');
   assert.equal(deal.field52, 'Прізвище: Olena Kovalenko');
   assert.equal('Description' in deal, false);

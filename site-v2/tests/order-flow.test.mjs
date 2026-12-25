@@ -82,8 +82,8 @@ test('POST /api/orders creates DC- order with crypto token, server-side sum, and
         consentAccepted: true,
         targetLang: 'Німецька',
         items: [
-          { docIndex: 0, notarization: true, bureauStamp: false }, // 250 + 350 = 600
-          { docIndex: 1, notarization: false, bureauStamp: true }, // 220 + 70 = 290
+          { docIndex: 0, notarization: true, bureauStamp: false }, // 400 + 200 = 600
+          { docIndex: 1, notarization: false, bureauStamp: true }, // 400 + 100 = 500
         ],
       }),
     });
@@ -92,7 +92,7 @@ test('POST /api/orders creates DC- order with crypto token, server-side sum, and
     assert.equal(data.ok, true);
     assert.match(data.order.order_id, /^DC-\d{5}$/);
     assert.match(data.order.order_token, /^[A-Za-z0-9_-]{16,32}$/);
-    assert.equal(data.order.amount, 890);
+    assert.equal(data.order.amount, 1100);
     assert.equal(data.order.status, 'awaiting_payment');
     assert.equal(data.order.zoho_record_id, null);
     assert.equal(data.botSynced, true);
@@ -193,7 +193,7 @@ test('GET /api/v1/orders/:token enforces Bearer SITE_API_KEY and returns 404 for
     assert.equal(okRes.status, 200);
     const found = await okRes.json();
     assert.equal(found.order_id, order.order_id);
-    assert.equal(found.amount, 570);
+    assert.equal(found.amount, 600);
 
     const missing = await fetch(`${app.baseUrl}/api/v1/orders/nonexistent_token_123`, {
       headers: { Authorization: `Bearer ${API_KEY}` },
