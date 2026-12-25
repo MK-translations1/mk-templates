@@ -193,10 +193,11 @@ COPYFILE_DISABLE=1 tar -C telegram-bot --exclude='._*' --exclude='.DS_Store' -cf
 - **Исходящий поток (`src/integrations/atlas-bridge.mjs`):** бот отправляет заказы, сообщения клиента/менеджера, файлы Mini App и статусы на `ATLAS_INGEST_URL` (`POST /ingest/docume`) с заголовком `Authorization: Bearer <ATLAS_INGEST_SECRET>`.
 - **Входящий API для Atlas (`src/http/atlas-api-handler.mjs`):** защищён `ATLAS_BRIDGE_SECRET`:
   - `GET /api/v1/atlas/healthz`
+  - `GET /api/v1/atlas/orders` (список заказов с `topicId`, `contactName`, `phone`, `documeMeta` и `managerGroupId` для импорта истории топиков)
   - `GET /api/v1/atlas/orders/:orderId`
   - `POST /api/v1/atlas/orders/:orderId/reply`
   - `POST /api/v1/atlas/orders/:orderId/action` (`mgr_pay`, `mgr_accept`, `mgr_more_docs`, `mgr_complete`, `mgr_cancel`)
   - `POST /api/v1/atlas/orders/:orderId/deliver` (до 20 МБ binary / 32 МБ JSON base64)
   - `GET /api/v1/atlas/file?orderId=...&fileId=...&storagePath=...`
-  - `POST /api/v1/atlas/backfill` (разовый запуск также выполняется через 10 с после старта)
+  - `POST /api/v1/atlas/backfill` (разовый запуск также выполняется через 10 с после старта; прикрепляет файлы из `order.documents` и телефон из `customer.phone` / доставки Новой Почты)
 - **Zoho CRM:** `order-service.setZohoRecordId(orderId, zohoRecordId, zohoContactId)` сохраняет и `Contact ID`, чтобы Atlas напрямую подтягивал карточку клиента и историю сделок без дублей.

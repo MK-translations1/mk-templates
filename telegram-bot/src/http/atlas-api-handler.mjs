@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { buildOrderMeta } from '../integrations/atlas-bridge.mjs';
+import { buildOrderMeta, extractClientName } from '../integrations/atlas-bridge.mjs';
 
 const MAX_DELIVER_JSON_BYTES = 32 * 1024 * 1024; // 32 MB JSON (~20 MB binary base64)
 const TG_FILE_ID_RE = /^[A-Za-z0-9_-]{10,200}$/;
@@ -81,6 +81,29 @@ export class AtlasApiHandler {
 
     if (req.method === 'GET' && pathname === '/api/v1/atlas/file') {
       return this._handleFileDownload(urlObj);
+    }
+
+    if (req.method === 'GET' && pathname === '/api/v1/atlas/orders') {
+      const list = this.store?.ordersById ? Array.from(this.store.ordersById.values()) : [];
+      const orders = list.map((order) => {
+        const meta = buildOrderMeta(order, this.config.zohoUrlTemplate);
+        return {
+          orderId: String(order.orderId),
+          topicId: order.topicId ? Number(order.topicId) : null,
+          contactName: extractClientName(order),
+          phone: meta.phone,
+          subject: `#${order.orderId} · ${meta.statusLabel}${meta.amount ? ` · ${meta.amount} ${meta.currency}` : ''}`.slice(0, 128),
+          documeMeta: meta,
+        };
+      });
+      return {
+        statusCode: 200,
+        json: {
+          ok: true,
+          managerGroupId: Number(this.config.managerGroupId || 0),
+          orders,
+        },
+      };
     }
 
     const orderMatch = pathname.match(/^\/api\/v1\/atlas\/orders\/([^/]+)$/);

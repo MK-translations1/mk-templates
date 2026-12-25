@@ -166,3 +166,21 @@ test('AtlasApiHandler GET file blocks storagePath not listed in order.documents'
   assert.equal(okRes.statusCode, 200);
   assert.equal(okRes.buffer.toString(), 'webapp-pdf-bytes');
 });
+
+test('AtlasApiHandler GET orders lists orders with topicId and managerGroupId', async () => {
+  const deps = makeDeps();
+  const handler = new AtlasApiHandler(deps);
+  const url = new URL('http://localhost/api/v1/atlas/orders');
+  const res = await handler.handle(
+    makeReq('GET', url.pathname, { authorization: 'Bearer bridge-secret-xyz' }),
+    url,
+    async () => ''
+  );
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json.ok, true);
+  assert.equal(res.json.managerGroupId, -100123456);
+  assert.equal(res.json.orders.length, 1);
+  assert.equal(res.json.orders[0].orderId, 'DOC-500');
+  assert.equal(res.json.orders[0].topicId, 88);
+  assert.equal(res.json.orders[0].contactName, 'Петро');
+});

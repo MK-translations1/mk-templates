@@ -49,11 +49,31 @@ export function extractClientName(order) {
   return 'Клієнт Do-cu.me';
 }
 
+function normalizePhoneCandidate(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  const digits = s.replace(/\D/g, '');
+  if (digits.length < 9 || digits.length > 15) return null;
+  if (digits.length === 10 && digits.startsWith('0')) return `+38${digits}`;
+  if (digits.length === 9 && /^[5679]\d{8}$/.test(digits)) return `+380${digits}`;
+  if (digits.startsWith('0')) return null;
+  return `+${digits}`;
+}
+
+export function extractClientPhone(order) {
+  const direct = normalizePhoneCandidate(order?.customer?.phone);
+  if (direct) return direct;
+  const deliveryStr = String(order?.delivery || '').trim();
+  if (!deliveryStr) return null;
+  const match = deliveryStr.match(/(\+?\d[\d\s()-]{8,17}\d)/);
+  return match ? normalizePhoneCandidate(match[1]) : null;
+}
+
 export function buildOrderMeta(order, zohoUrlTemplate = '') {
   const tpl = String(zohoUrlTemplate || '').trim();
   const zohoUrl = order?.zohoRecordId && tpl ? tpl.replace('{id}', String(order.zohoRecordId)) : null;
   const email = String(order?.customer?.email || '').trim() || null;
-  const phone = String(order?.customer?.phone || '').trim() || null;
+  const phone = extractClientPhone(order);
   return {
     orderId: String(order?.orderId || ''),
     status: order?.status || ORDER_STATUS.AWAITING_PAYMENT,
@@ -184,6 +204,40 @@ export function extractWebAppAttachments(docs, orderId, instance = 'docu_me_bot'
     });
 }
 
+export function extractOrderDocumentAttachments(order, instance = 'docu_me_bot') {
+  const orderId = order?.orderId;
+  const docs = order?.documents;
+  if (!orderId || !Array.isArray(docs) || docs.length === 0) return [];
+  const out = [];
+  for (const d of docs) {
+    if (!d) continue;
+    const mimeType = d.mimeType || 'application/octet-stream';
+    const name = d.fileName || 'document';
+    if (d.source === 'webapp' && d.storagePath) {
+      const key = d.id || d.storagePath;
+      out.push({
+        id: `docu:${orderId}:${key}`,
+        name,
+        type: guessAttachmentType(mimeType, name),
+        mimeType,
+        size: Number(d.fileSize || 0),
+        ref: { kind: 'docume', instance, orderId: String(orderId), storagePath: d.storagePath },
+      });
+    } else if (d.fileId) {
+      const key = d.fileUniqueId || d.id || d.fileId;
+      out.push({
+        id: `docu:${orderId}:${key}`,
+        name,
+        type: guessAttachmentType(mimeType, name),
+        mimeType,
+        size: Number(d.fileSize || 0),
+        ref: { kind: 'docume', instance, orderId: String(orderId), fileId: d.fileId },
+      });
+    }
+  }
+  return out;
+}
+
 function summarizeItemsText(order) {
   const lines = [`Замовлення #${order.orderId} · ${STATUS_LABELS_UA[order.status] || order.status}`];
   if (order.amount) lines.push(`Сума: ${order.amount} ${order.currency || 'UAH'}`);
@@ -278,7 +332,7 @@ export class AtlasBridge {
       text: text || summarizeItemsText(order),
       author: 'Do-cu.me',
       sentAt: ts,
-      attachments: [],
+      attachments: eventType === 'backfill' ? extractOrderDocumentAttachments(order, this.instance) : [],
     });
   }
 

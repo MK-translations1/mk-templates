@@ -4,6 +4,8 @@ import {
   AtlasBridge,
   buildOrderMeta,
   extractClientName,
+  extractClientPhone,
+  extractOrderDocumentAttachments,
   extractTelegramAttachments,
   extractWebAppAttachments,
   mapOrderStatusToAtlasStage,
@@ -176,4 +178,73 @@ test('AtlasBridge swallows network errors and returns ok: false', async () => {
   const res = await bridge.syncOrderCard({ orderId: 'DOC-1', status: ORDER_STATUS.PAID, amount: 100, currency: 'UAH', customer: {} });
   assert.equal(res.ok, false);
   assert.match(res.error, /network down/);
+});
+
+test('extractClientPhone prefers customer.phone and falls back to Nova Poshta delivery', () => {
+  assert.equal(
+    extractClientPhone({ customer: { phone: '+380671112233' }, delivery: 'Нова Пошта: Іван, 0991234567' }),
+    '+380671112233'
+  );
+  assert.equal(
+    extractClientPhone({ customer: {}, delivery: 'Нова Пошта: Шевченко Анастасія, 380996279408, Харків, 151 відділення' }),
+    '+380996279408'
+  );
+  assert.equal(
+    extractClientPhone({ customer: {}, delivery: 'Нова Пошта: Петренко Олена, 099 123 45 67, Київ' }),
+    '+380991234567'
+  );
+  assert.equal(extractClientPhone({ customer: {}, delivery: 'Самовивіз із офісу бюро' }), null);
+});
+
+test('extractOrderDocumentAttachments handles both webapp and telegram docs', () => {
+  const order = {
+    orderId: 'DC-1024',
+    documents: [
+      { id: 'd1', source: 'webapp', fileName: 'scan.png', mimeType: 'image/png', fileSize: 1000, storagePath: 'DC-1024/scan.png' },
+      { id: 'd2', source: 'telegram', fileName: 'doc.pdf', mimeType: 'application/pdf', fileSize: 2000, fileId: 'BQAC123', fileUniqueId: 'u2' },
+    ],
+  };
+  const atts = extractOrderDocumentAttachments(order, 'docu_me_bot');
+  assert.equal(atts.length, 2);
+  assert.equal(atts[0].id, 'docu:DC-1024:d1');
+  assert.equal(atts[0].type, 'image');
+  assert.equal(atts[0].ref.storagePath, 'DC-1024/scan.png');
+  assert.equal(atts[1].id, 'docu:DC-1024:u2');
+  assert.equal(atts[1].type, 'document');
+  assert.equal(atts[1].ref.fileId, 'BQAC123');
+});
+
+test('backfillOrders includes delivery phone and document attachments on card', async () => {
+  const bodies = [];
+  const bridge = new AtlasBridge({
+    ingestUrl: 'https://atlas-worker.example/ingest/docume',
+    ingestSecret: 'secret-123',
+    instance: 'docu_me_bot',
+    fetchImpl: async (_url, init) => {
+      bodies.push(JSON.parse(init.body));
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+  const res = await bridge.backfillOrders([
+    {
+      orderId: 'DC-1024',
+      status: ORDER_STATUS.AWAITING_DOCS,
+      amount: 2,
+      currency: 'UAH',
+      customer: { email: 'nsevcenko738@gmail.com' },
+      telegramUser: { id: 8285, firstName: 'Anastasiia' },
+      delivery: 'Нова Пошта: Шевченко Анастасія, 380996279408, Харків, 151 відділення',
+      documents: [
+        { id: 'd1', source: 'webapp', fileName: 'DC-1024_test_01.png', mimeType: 'image/png', fileSize: 2774928, storagePath: 'DC-1024/test.png' },
+      ],
+      items: [{ title: 'test', price: 2 }],
+    },
+  ]);
+  assert.deepEqual(res, { total: 1, synced: 1, failed: 0 });
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0].externalMsgId, 'docu:DC-1024:card');
+  assert.equal(bodies[0].phone, '+380996279408');
+  assert.equal(bodies[0].documeMeta.phone, '+380996279408');
+  assert.equal(bodies[0].attachments.length, 1);
+  assert.equal(bodies[0].attachments[0].name, 'DC-1024_test_01.png');
 });
