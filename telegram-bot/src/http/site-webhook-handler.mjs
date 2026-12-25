@@ -50,8 +50,8 @@ export class SiteWebhookHandler {
     // 1. Sync deal into Zoho CRM immediately (upsert by orderId prevents duplicates)
     if (this.zoho) {
       const zohoRes = await this.zoho.upsertOrder(order);
-      if (zohoRes?.recordId && zohoRes.recordId !== order.zohoRecordId) {
-        order = await this.orderService.setZohoRecordId(order.orderId, zohoRes.recordId);
+      if (zohoRes?.recordId && (zohoRes.recordId !== order.zohoRecordId || (zohoRes.contactId && !order.zohoContactId))) {
+        order = await this.orderService.setZohoRecordId(order.orderId, zohoRes.recordId, zohoRes.contactId || null);
       }
     }
 

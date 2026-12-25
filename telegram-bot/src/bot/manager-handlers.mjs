@@ -6,15 +6,17 @@ import { completedKeyboard, managerTopicKeyboard, unpaidPaymentKeyboard } from '
  * (accept into work, request additional docs, resend payment link, complete, cancel).
  */
 export class ManagerHandlers {
-  constructor({ telegram, orderService, topicBridge, zoho, config = {} }) {
+  constructor({ telegram, orderService, topicBridge, zoho, atlasBridge = null, config = {} }) {
     this.telegram = telegram;
     this.orderService = orderService;
     this.topicBridge = topicBridge;
     this.zoho = zoho;
+    this.atlasBridge = atlasBridge;
     this.config = config;
   }
 
   async _syncClickedMessageMarkup(callback, order) {
+    if (!callback) return;
     const chatId = callback.message?.chat?.id;
     const msgId = callback.message?.message_id;
     if (!chatId || !msgId || !this.telegram.editMessageReplyMarkup) return;
@@ -61,8 +63,32 @@ export class ManagerHandlers {
       return;
     }
 
-    if (action === 'mgr_pay') {
+    if (action === 'mgr_accept' && (order.status === ORDER_STATUS.IN_PROGRESS || order.status === ORDER_STATUS.COMPLETED)) {
+      await this.telegram.answerCallbackQuery(callback.id, 'Замовлення вже прийнято в роботу!', true);
+      await this._syncClickedMessageMarkup(callback, order);
+      return;
+    }
+
+    if (action === 'mgr_accept') {
+      await this.telegram.answerCallbackQuery(callback.id, 'Прийнято в роботу (ПМ) ✅');
+    } else {
       await this.telegram.answerCallbackQuery(callback.id);
+    }
+
+    const actorName =
+      [callback.from?.first_name, callback.from?.last_name].filter(Boolean).join(' ').trim() ||
+      callback.from?.username ||
+      null;
+    await this.executeManagerAction(orderId, action, { actorName, callback, threadId });
+  }
+
+  async executeManagerAction(orderId, action, { actorName = null, callback = null, threadId = null, fromAtlas = false } = {}) {
+    const order = await this.orderService.getOrderById(orderId);
+    if (!order) throw new Error(`Заказ не найден: ${orderId}`);
+    const targetThreadId = threadId || order.topicId;
+    const actorTag = fromAtlas && actorName ? ` (${actorName} · Atlas)` : '';
+
+    if (action === 'mgr_pay') {
       if (order.telegramUser?.id) {
         await this.telegram.sendMessage(
           order.telegramUser.id,
@@ -70,87 +96,155 @@ export class ManagerHandlers {
           { replyMarkup: unpaidPaymentKeyboard(order) }
         );
       }
-      await this.telegram.sendMessage(this.config.managerGroupId, '💳 Посилання на оплату надіслано клієнту.', {
-        messageThreadId: threadId || order.topicId,
+      if (this.config.managerGroupId && targetThreadId) {
+        await this.telegram.sendMessage(this.config.managerGroupId, `💳 Посилання на оплату надіслано клієнту${actorTag}.`, {
+          messageThreadId: targetThreadId,
+        });
+      }
+      await this.atlasBridge?.syncOrderCard(order, {
+        eventType: 'mgr_pay',
+        text: `💳 Посилання на оплату надіслано клієнту${actorTag}.`,
       });
-      return;
+      return order;
     }
 
     if (action === 'mgr_accept') {
       if (order.status === ORDER_STATUS.IN_PROGRESS || order.status === ORDER_STATUS.COMPLETED) {
-        await this.telegram.answerCallbackQuery(callback.id, 'Замовлення вже прийнято в роботу!', true);
         await this._syncClickedMessageMarkup(callback, order);
-        return;
+        return order;
       }
-
-      await this.telegram.answerCallbackQuery(callback.id, 'Прийнято в роботу (ПМ) ✅');
       let updated = await this.orderService.transitionStatus(order.orderId, ORDER_STATUS.IN_PROGRESS);
       if (this.zoho) {
         const res = await this.zoho.upsertOrder(updated);
-        if (res?.recordId && res.recordId !== updated.zohoRecordId) {
-          updated = await this.orderService.setZohoRecordId(updated.orderId, res.recordId);
+        if (res?.recordId && (res.recordId !== updated.zohoRecordId || (res.contactId && !updated.zohoContactId))) {
+          updated = await this.orderService.setZohoRecordId(updated.orderId, res.recordId, res.contactId || null);
         }
       }
       await this._syncClickedMessageMarkup(callback, updated);
-      await this.topicBridge.updateTopicStatus(updated, '✅ Замовлення прийнято в роботу (ПМ).');
+      await this.topicBridge.updateTopicStatus(updated, `✅ Замовлення прийнято в роботу (ПМ)${actorTag}.`, { skipAtlasSync: true });
       if (updated.telegramUser?.id) {
         await this.telegram.sendMessage(
           updated.telegramUser.id,
           `Ваші документи за замовленням <b>#${updated.orderId}</b> перевірено і передано в переклад!`
         );
       }
-      return;
+      await this.atlasBridge?.syncOrderCard(updated, {
+        eventType: 'mgr_accept',
+        text: `✅ Замовлення прийнято в роботу (ПМ)${actorTag}.`,
+      });
+      return updated;
     }
 
     if (action === 'mgr_more_docs') {
-      await this.telegram.answerCallbackQuery(callback.id);
       let updated = await this.orderService.transitionStatus(order.orderId, ORDER_STATUS.AWAITING_DOCS);
       if (this.zoho) {
         const res = await this.zoho.upsertOrder(updated);
-        if (res?.recordId && res.recordId !== updated.zohoRecordId) {
-          updated = await this.orderService.setZohoRecordId(updated.orderId, res.recordId);
+        if (res?.recordId && (res.recordId !== updated.zohoRecordId || (res.contactId && !updated.zohoContactId))) {
+          updated = await this.orderService.setZohoRecordId(updated.orderId, res.recordId, res.contactId || null);
         }
       }
       await this._syncClickedMessageMarkup(callback, updated);
-      await this.topicBridge.updateTopicStatus(updated, '⚠️ Менеджер запросив додаткові файли. Напишіть у цю тему, чого саме не вистачає.');
+      await this.topicBridge.updateTopicStatus(
+        updated,
+        `⚠️ Менеджер запросив додаткові файли${actorTag}. Напишіть у цю тему, чого саме не вистачає.`,
+        { skipAtlasSync: true }
+      );
       if (updated.telegramUser?.id) {
         await this.telegram.sendMessage(
           updated.telegramUser.id,
           `Менеджер уточнює файли за замовленням <b>#${updated.orderId}</b>. Завантажте додаткові документи сюди.`
         );
       }
-      return;
+      await this.atlasBridge?.syncOrderCard(updated, {
+        eventType: 'mgr_more_docs',
+        text: `⚠️ Запрошено додаткові файли${actorTag}.`,
+      });
+      return updated;
     }
 
     if (action === 'mgr_complete') {
-      await this.telegram.answerCallbackQuery(callback.id);
-      await this.orderService.setPendingInput(order.orderId, 'awaiting_result_file');
-      await this.telegram.sendMessage(
-        this.config.managerGroupId,
-        '📤 Надішліть у цю тему готовий файл перекладу — бот одразу передасть його клієнту і закриє замовлення.',
-        { messageThreadId: threadId || order.topicId }
-      );
-      return;
+      const updated = await this.orderService.setPendingInput(order.orderId, 'awaiting_result_file');
+      if (this.config.managerGroupId && targetThreadId) {
+        await this.telegram.sendMessage(
+          this.config.managerGroupId,
+          `📤 Надішліть у цю тему готовий файл перекладу${actorTag} — бот одразу передасть його клієнту і закриє замовлення.`,
+          { messageThreadId: targetThreadId }
+        );
+      }
+      return updated;
     }
 
     if (action === 'mgr_cancel') {
-      await this.telegram.answerCallbackQuery(callback.id);
       let updated = await this.orderService.transitionStatus(order.orderId, ORDER_STATUS.CANCELLED);
       if (this.zoho) {
         const res = await this.zoho.upsertOrder(updated);
-        if (res?.recordId && res.recordId !== updated.zohoRecordId) {
-          updated = await this.orderService.setZohoRecordId(updated.orderId, res.recordId);
+        if (res?.recordId && (res.recordId !== updated.zohoRecordId || (res.contactId && !updated.zohoContactId))) {
+          updated = await this.orderService.setZohoRecordId(updated.orderId, res.recordId, res.contactId || null);
         }
       }
       await this._syncClickedMessageMarkup(callback, updated);
-      await this.topicBridge.closeTopic(updated);
+      await this.topicBridge.closeTopic(updated, { skipAtlasSync: true });
       if (updated.telegramUser?.id) {
         await this.telegram.sendMessage(
           updated.telegramUser.id,
           `Замовлення <b>#${updated.orderId}</b> скасовано. Якщо це помилка — зверніться на ${this.config.supportEmail || 'support@do-cu.me'}.`
         );
       }
+      await this.atlasBridge?.syncOrderCard(updated, {
+        eventType: 'mgr_cancel',
+        text: `❌ Замовлення скасовано${actorTag}.`,
+      });
+      return updated;
     }
+
+    return order;
+  }
+
+  async deliverTranslationBuffer(orderId, { buffer, fileName, mimeType = 'application/octet-stream', caption = '', authorName = null, fromAtlas = false } = {}) {
+    const order = await this.orderService.getOrderById(orderId);
+    if (!order) throw new Error(`Заказ не найден: ${orderId}`);
+    if (!buffer || !fileName) throw new Error('buffer and fileName are required');
+
+    if (order.telegramUser?.id && this.telegram?.sendDocumentBuffer) {
+      await this.telegram.sendDocumentBuffer(order.telegramUser.id, buffer, fileName, mimeType, {
+        ...(caption ? { caption } : {}),
+      });
+      await this.telegram.sendMessage(
+        order.telegramUser.id,
+        `Готовий переклад за замовленням <b>#${order.orderId}</b> надіслано вище! Дякуємо, що обрали Do-cu.me.`,
+        { replyMarkup: completedKeyboard(this.config.siteBaseUrl, order.orderId) }
+      );
+    }
+
+    if (this.config.managerGroupId && order.topicId && this.telegram?.sendDocumentBuffer) {
+      try {
+        const tag = fromAtlas && authorName ? ` (${authorName} · Atlas)` : '';
+        await this.telegram.sendDocumentBuffer(this.config.managerGroupId, buffer, fileName, mimeType, {
+          messageThreadId: order.topicId,
+          caption: `✅ Готовий переклад надіслано клієнту${tag}${caption ? `: ${caption}` : ''}`,
+        });
+      } catch {
+        // Mirroring to topic is best-effort
+      }
+    }
+
+    await this.orderService.setPendingInput(order.orderId, null);
+    let completed = await this.orderService.transitionStatus(order.orderId, ORDER_STATUS.COMPLETED);
+    if (this.zoho) {
+      const res = await this.zoho.upsertOrder(completed);
+      if (res?.recordId && (res.recordId !== completed.zohoRecordId || (res.contactId && !completed.zohoContactId))) {
+        completed = await this.orderService.setZohoRecordId(completed.orderId, res.recordId, res.contactId || null);
+      }
+    }
+    await this.topicBridge.closeTopic(completed, { skipAtlasSync: true });
+    await this.atlasBridge?.syncAtlasDelivery(completed, {
+      fileName,
+      mimeType,
+      fileSize: buffer.byteLength,
+      caption,
+      authorName,
+    });
+    return completed;
   }
 
   async _deliverCompletedTranslation(order, message) {
@@ -163,8 +257,15 @@ export class ManagerHandlers {
       );
     }
     await this.orderService.setPendingInput(order.orderId, null);
-    const completed = await this.orderService.transitionStatus(order.orderId, ORDER_STATUS.COMPLETED);
-    if (this.zoho) await this.zoho.upsertOrder(completed);
-    await this.topicBridge.closeTopic(completed);
+    let completed = await this.orderService.transitionStatus(order.orderId, ORDER_STATUS.COMPLETED);
+    if (this.zoho) {
+      const res = await this.zoho.upsertOrder(completed);
+      if (res?.recordId && (res.recordId !== completed.zohoRecordId || (res.contactId && !completed.zohoContactId))) {
+        completed = await this.orderService.setZohoRecordId(completed.orderId, res.recordId, res.contactId || null);
+      }
+    }
+    await this.topicBridge.closeTopic(completed, { skipAtlasSync: true });
+    await this.atlasBridge?.syncManagerMessage(completed, message);
+    await this.atlasBridge?.syncOrderCard(completed, { eventType: 'completed' });
   }
 }

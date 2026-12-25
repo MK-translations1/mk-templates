@@ -1,0 +1,240 @@
+import crypto from 'node:crypto';
+import { buildOrderMeta } from '../integrations/atlas-bridge.mjs';
+
+const MAX_DELIVER_JSON_BYTES = 32 * 1024 * 1024; // 32 MB JSON (~20 MB binary base64)
+const TG_FILE_ID_RE = /^[A-Za-z0-9_-]{10,200}$/;
+const ALLOWED_ACTIONS = new Set(['mgr_pay', 'mgr_accept', 'mgr_more_docs', 'mgr_complete', 'mgr_cancel']);
+
+function timingSafeMatch(actual, expected) {
+  const bufA = Buffer.from(String(actual || ''), 'utf8');
+  const bufB = Buffer.from(String(expected || ''), 'utf8');
+  return bufA.length > 0 && bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+}
+
+function escapeHtml(text) {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function extractSecret(headers = {}) {
+  const auth = String(headers.authorization || headers.Authorization || '');
+  if (auth.toLowerCase().startsWith('bearer ')) return auth.slice(7).trim();
+  return String(headers['x-atlas-secret'] || '').trim();
+}
+
+/**
+ * HTTP API for Atlas LocalChats (`GET/POST /api/v1/atlas/*`).
+ * Secured with `ATLAS_BRIDGE_SECRET`.
+ */
+export class AtlasApiHandler {
+  constructor({
+    config = {},
+    store = null,
+    orderService,
+    telegram,
+    uploadStore = null,
+    managerHandlers,
+    atlasBridge = null,
+  }) {
+    this.config = config;
+    this.store = store;
+    this.orderService = orderService;
+    this.telegram = telegram;
+    this.uploadStore = uploadStore;
+    this.managerHandlers = managerHandlers;
+    this.atlasBridge = atlasBridge;
+  }
+
+  async handle(req, urlObj, readRawBodyFn) {
+    const pathname = urlObj.pathname;
+    if (!pathname.startsWith('/api/v1/atlas/')) return null;
+
+    const secret = String(this.config.atlasBridgeSecret || '').trim();
+    if (!secret) {
+      return { statusCode: 503, json: { ok: false, error: 'ATLAS_BRIDGE_SECRET is not configured' } };
+    }
+    if (!timingSafeMatch(extractSecret(req.headers), secret)) {
+      return { statusCode: 401, json: { ok: false, error: 'Unauthorized' } };
+    }
+
+    if (req.method === 'GET' && pathname === '/api/v1/atlas/healthz') {
+      return {
+        statusCode: 200,
+        json: {
+          ok: true,
+          service: 'docume-bot',
+          ordersInStore: this.store?.ordersById?.size ?? 0,
+        },
+      };
+    }
+
+    if (req.method === 'POST' && pathname === '/api/v1/atlas/backfill') {
+      if (!this.atlasBridge) {
+        return { statusCode: 503, json: { ok: false, error: 'AtlasBridge not configured' } };
+      }
+      const orders = this.store?.ordersById ? Array.from(this.store.ordersById.values()) : [];
+      const result = await this.atlasBridge.backfillOrders(orders);
+      return { statusCode: 200, json: { ok: true, ...result } };
+    }
+
+    if (req.method === 'GET' && pathname === '/api/v1/atlas/file') {
+      return this._handleFileDownload(urlObj);
+    }
+
+    const orderMatch = pathname.match(/^\/api\/v1\/atlas\/orders\/([^/]+)$/);
+    if (req.method === 'GET' && orderMatch) {
+      const orderId = decodeURIComponent(orderMatch[1]);
+      const order = await this.orderService.getOrderById(orderId);
+      if (!order) return { statusCode: 404, json: { ok: false, error: 'Order not found' } };
+      return {
+        statusCode: 200,
+        json: {
+          ok: true,
+          order: buildOrderMeta(order, this.config.zohoUrlTemplate),
+          documents: Array.isArray(order.documents) ? order.documents : [],
+        },
+      };
+    }
+
+    const subMatch = pathname.match(/^\/api\/v1\/atlas\/orders\/([^/]+)\/(reply|action|deliver)$/);
+    if (req.method === 'POST' && subMatch) {
+      const orderId = decodeURIComponent(subMatch[1]);
+      const sub = subMatch[2];
+      const maxBytes = sub === 'deliver' ? MAX_DELIVER_JSON_BYTES : 1024 * 1024;
+      const raw = await readRawBodyFn(req, maxBytes);
+      let body = {};
+      try {
+        body = JSON.parse(raw || '{}');
+      } catch {
+        return { statusCode: 400, json: { ok: false, error: 'Invalid JSON body' } };
+      }
+
+      if (sub === 'reply') return this._handleReply(orderId, body);
+      if (sub === 'action') return this._handleAction(orderId, body);
+      if (sub === 'deliver') return this._handleDeliver(orderId, body);
+    }
+
+    return { statusCode: 404, json: { ok: false, error: 'Not found' } };
+  }
+
+  async _handleReply(orderId, body) {
+    const order = await this.orderService.getOrderById(orderId);
+    if (!order) return { statusCode: 404, json: { ok: false, error: 'Order not found' } };
+
+    const text = String(body.text || '').trim();
+    if (!text) return { statusCode: 400, json: { ok: false, error: 'Empty message text' } };
+    if (!order.telegramUser?.id) {
+      return { statusCode: 409, json: { ok: false, error: 'client_not_in_bot' } };
+    }
+
+    const sent = await this.telegram.sendMessage(order.telegramUser.id, escapeHtml(text));
+
+    if (this.config.managerGroupId && order.topicId) {
+      const author = body.authorName ? String(body.authorName).trim() : 'Atlas';
+      try {
+        await this.telegram.sendMessage(
+          this.config.managerGroupId,
+          `💬 <b>[${escapeHtml(author)} · Atlas]:</b> ${escapeHtml(text)}`,
+          { messageThreadId: order.topicId }
+        );
+      } catch {
+        // Mirroring to topic is best-effort
+      }
+    }
+
+    return { statusCode: 200, json: { ok: true, messageId: sent?.message_id ?? null } };
+  }
+
+  async _handleAction(orderId, body) {
+    const action = String(body.action || '').trim();
+    if (!ALLOWED_ACTIONS.has(action)) {
+      return { statusCode: 400, json: { ok: false, error: `Unsupported action: ${action}` } };
+    }
+    const order = await this.orderService.getOrderById(orderId);
+    if (!order) return { statusCode: 404, json: { ok: false, error: 'Order not found' } };
+
+    const updated = await this.managerHandlers.executeManagerAction(orderId, action, {
+      actorName: body.authorName ? String(body.authorName).trim() : 'Atlas',
+      fromAtlas: true,
+    });
+    return {
+      statusCode: 200,
+      json: { ok: true, action, order: buildOrderMeta(updated, this.config.zohoUrlTemplate) },
+    };
+  }
+
+  async _handleDeliver(orderId, body) {
+    const order = await this.orderService.getOrderById(orderId);
+    if (!order) return { statusCode: 404, json: { ok: false, error: 'Order not found' } };
+
+    const fileName = String(body.fileName || '').trim();
+    const mimeType = String(body.mimeType || 'application/octet-stream').trim();
+    const dataBase64 = String(body.dataBase64 || '').trim();
+    if (!fileName || !dataBase64) {
+      return { statusCode: 400, json: { ok: false, error: 'fileName and dataBase64 are required' } };
+    }
+
+    const buffer = Buffer.from(dataBase64, 'base64');
+    const maxBytes = Number(this.config.maxTelegramFileBytes || 20 * 1024 * 1024);
+    if (buffer.byteLength === 0 || buffer.byteLength > maxBytes) {
+      return { statusCode: 413, json: { ok: false, error: 'File size exceeds Telegram 20 MB limit' } };
+    }
+
+    const completed = await this.managerHandlers.deliverTranslationBuffer(orderId, {
+      buffer,
+      fileName,
+      mimeType,
+      caption: body.caption ? String(body.caption).trim() : '',
+      authorName: body.authorName ? String(body.authorName).trim() : 'Atlas',
+      fromAtlas: true,
+    });
+    return {
+      statusCode: 200,
+      json: { ok: true, order: buildOrderMeta(completed, this.config.zohoUrlTemplate) },
+    };
+  }
+
+  async _handleFileDownload(urlObj) {
+    const orderId = urlObj.searchParams.get('orderId') || '';
+    const fileId = urlObj.searchParams.get('fileId') || '';
+    const storagePath = urlObj.searchParams.get('storagePath') || '';
+
+    const order = orderId ? await this.orderService.getOrderById(orderId) : null;
+
+    if (storagePath) {
+      if (!order) return { statusCode: 404, json: { ok: false, error: 'Order not found' } };
+      const doc = (order.documents || []).find((d) => d.storagePath === storagePath);
+      if (!doc) {
+        return { statusCode: 403, json: { ok: false, error: 'storagePath not allowed for this order' } };
+      }
+      if (!this.uploadStore?.readFile) {
+        return { statusCode: 503, json: { ok: false, error: 'UploadStore not available' } };
+      }
+      const buffer = await this.uploadStore.readFile(storagePath);
+      return {
+        statusCode: 200,
+        buffer,
+        contentType: doc.mimeType || 'application/octet-stream',
+        fileName: doc.fileName || 'document',
+      };
+    }
+
+    if (fileId) {
+      if (!TG_FILE_ID_RE.test(fileId)) {
+        return { statusCode: 400, json: { ok: false, error: 'Invalid fileId format' } };
+      }
+      const doc = (order?.documents || []).find((d) => d.fileId === fileId);
+      const { buffer } = await this.telegram.downloadFile(fileId);
+      return {
+        statusCode: 200,
+        buffer,
+        contentType: doc?.mimeType || 'application/octet-stream',
+        fileName: doc?.fileName || 'document',
+      };
+    }
+
+    return { statusCode: 400, json: { ok: false, error: 'fileId or storagePath required' } };
+  }
+}

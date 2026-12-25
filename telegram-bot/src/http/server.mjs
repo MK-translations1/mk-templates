@@ -12,13 +12,13 @@ import { isPaidOrBeyond } from '../domain/order-states.mjs';
 
 const MAX_JSON_BYTES = 1024 * 1024; // 1 MB
 
-function readRawBody(req) {
+function readRawBody(req, maxBytes = MAX_JSON_BYTES) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
     req.on('data', (chunk) => {
       total += chunk.length;
-      if (total > MAX_JSON_BYTES) {
+      if (total > maxBytes) {
         reject(Object.assign(new Error('Payload too large'), { statusCode: 413 }));
         req.destroy();
         return;
@@ -61,7 +61,7 @@ const SITE_WEBHOOK_ROUTES = new Set(['order-created', 'order-paid', 'order-updat
  * Creates the HTTP server handling health checks, Do-cu.me v2 site webhooks,
  * Telegram Mini App upload routes, and optional Telegram webhook updates.
  */
-export function createHttpServer({ config, store, siteWebhookHandler, botRouter, webappHandler = null }) {
+export function createHttpServer({ config, store, siteWebhookHandler, botRouter, webappHandler = null, atlasApiHandler = null }) {
   return http.createServer(async (req, res) => {
     const urlObj = new URL(req.url || '/', 'http://localhost');
     const urlPath = urlObj.pathname;
@@ -115,6 +115,25 @@ export function createHttpServer({ config, store, siteWebhookHandler, botRouter,
         });
         sendHtml(res, 200, html);
         return;
+      }
+
+      if (atlasApiHandler && urlPath.startsWith('/api/v1/atlas/')) {
+        const result = await atlasApiHandler.handle(req, urlObj, readRawBody);
+        if (result) {
+          if (result.json !== undefined) {
+            sendJson(res, result.statusCode || 200, result.json);
+            return;
+          }
+          if (result.buffer !== undefined) {
+            res.writeHead(result.statusCode || 200, {
+              'Content-Type': result.contentType || 'application/octet-stream',
+              'Content-Length': result.buffer.length,
+              ...(result.fileName ? { 'Content-Disposition': `inline; filename="${encodeURIComponent(result.fileName)}"` } : {}),
+            });
+            res.end(result.buffer);
+            return;
+          }
+        }
       }
 
       if (webappHandler && (urlPath === '/webapp/upload' || urlPath.startsWith('/api/v1/webapp/'))) {

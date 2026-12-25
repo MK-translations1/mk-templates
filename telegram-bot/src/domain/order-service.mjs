@@ -303,10 +303,11 @@ export class OrderService {
     return this.store.saveOrder(order);
   }
 
-  async setZohoRecordId(orderId, zohoRecordId) {
+  async setZohoRecordId(orderId, zohoRecordId, zohoContactId = null) {
     const order = await this.store.getByOrderId(orderId);
     if (!order) throw new Error(`Заказ не найден: ${orderId}`);
     order.zohoRecordId = zohoRecordId;
+    if (zohoContactId) order.zohoContactId = zohoContactId;
     order.updatedAt = new Date().toISOString();
     return this.store.saveOrder(order);
   }

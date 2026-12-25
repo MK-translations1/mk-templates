@@ -315,7 +315,7 @@ export class OrderWizard {
     if (this.zoho) {
       const zohoRes = await this.zoho.upsertOrder(bound);
       if (zohoRes?.recordId) {
-        bound = await this.orderService.setZohoRecordId(bound.orderId, zohoRes.recordId);
+        bound = await this.orderService.setZohoRecordId(bound.orderId, zohoRes.recordId, zohoRes.contactId || null);
       }
     }
 
@@ -360,8 +360,8 @@ export class OrderWizard {
     let updated = paidRes.order;
     if (this.zoho) {
       const zohoRes = await this.zoho.upsertOrder(updated);
-      if (zohoRes?.recordId && zohoRes.recordId !== updated.zohoRecordId) {
-        updated = await this.orderService.setZohoRecordId(updated.orderId, zohoRes.recordId);
+      if (zohoRes?.recordId && (zohoRes.recordId !== updated.zohoRecordId || (zohoRes.contactId && !updated.zohoContactId))) {
+        updated = await this.orderService.setZohoRecordId(updated.orderId, zohoRes.recordId, zohoRes.contactId || null);
       }
     }
 

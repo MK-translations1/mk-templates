@@ -122,6 +122,12 @@ export function loadConfig(envFilePath = path.resolve(process.cwd(), '.env')) {
       domain: (merged.WAYFORPAY_DOMAIN || 'do-cu.me').trim(),
       enabled: Boolean((merged.WAYFORPAY_MERCHANT_ACCOUNT || '').trim() && (merged.WAYFORPAY_SECRET_KEY || '').trim()),
     },
+
+    // Bidirectional bridge with Atlas LocalChats CRM
+    atlasIngestUrl: (merged.ATLAS_INGEST_URL || '').trim().replace(/\/+$/, ''),
+    atlasIngestSecret: (merged.ATLAS_INGEST_SECRET || '').trim(),
+    atlasBridgeSecret: (merged.ATLAS_BRIDGE_SECRET || '').trim(),
+    atlasInstance: (merged.ATLAS_INSTANCE || 'docu_me_bot').trim(),
   };
 }
 

@@ -8,12 +8,13 @@ import { formatDocsReceivedClient, formatFileTooBigMessage, formatManagerCard } 
  * attaches all files to Zoho -> updates topic card -> notifies client.
  */
 export class SubmissionService {
-  constructor({ orderService, telegram, topicBridge, zoho, uploadStore = null, config = {} }) {
+  constructor({ orderService, telegram, topicBridge, zoho, uploadStore = null, atlasBridge = null, config = {} }) {
     this.orderService = orderService;
     this.telegram = telegram;
     this.topicBridge = topicBridge;
     this.zoho = zoho;
     this.uploadStore = uploadStore;
+    this.atlasBridge = atlasBridge;
     this.config = config;
   }
 
@@ -35,8 +36,8 @@ export class SubmissionService {
 
     if (this.zoho) {
       const zohoRes = await this.zoho.upsertOrder(current);
-      if (zohoRes?.recordId && zohoRes.recordId !== current.zohoRecordId) {
-        current = await this.orderService.setZohoRecordId(current.orderId, zohoRes.recordId);
+      if (zohoRes?.recordId && (zohoRes.recordId !== current.zohoRecordId || (zohoRes.contactId && !current.zohoContactId))) {
+        current = await this.orderService.setZohoRecordId(current.orderId, zohoRes.recordId, zohoRes.contactId || null);
       }
     }
 
@@ -89,6 +90,11 @@ export class SubmissionService {
       current,
       `📎 <b>Документи отримано (${current.documents.length} файлів).</b>\n\n${formatManagerCard(current)}`
     );
+
+    const webappDocs = (current.documents || []).filter((d) => d.source === 'webapp' && d.storagePath);
+    if (webappDocs.length > 0 && this.atlasBridge) {
+      await this.atlasBridge.syncWebAppFiles(current, webappDocs);
+    }
 
     if (clientChatId && this.telegram?.sendMessage) {
       const orders = await this.orderService.listUserOrders(clientChatId);

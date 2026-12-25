@@ -6,7 +6,7 @@ import { ManagerHandlers } from './manager-handlers.mjs';
  * from manager supergroup Forum Topics and routing callback queries.
  */
 export class BotRouter {
-  constructor({ telegram, orderService, topicBridge, zoho, submissionService = null, catalogService = null, config = {} }) {
+  constructor({ telegram, orderService, topicBridge, zoho, submissionService = null, catalogService = null, atlasBridge = null, config = {} }) {
     this.managerGroupId = Number(config.managerGroupId || 0);
     this.clientHandlers = new ClientHandlers({
       telegram,
@@ -17,7 +17,7 @@ export class BotRouter {
       catalogService,
       config,
     });
-    this.managerHandlers = new ManagerHandlers({ telegram, orderService, topicBridge, zoho, config });
+    this.managerHandlers = new ManagerHandlers({ telegram, orderService, topicBridge, zoho, atlasBridge, config });
   }
 
   async handleUpdate(update) {
