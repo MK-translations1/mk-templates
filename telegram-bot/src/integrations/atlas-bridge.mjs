@@ -388,8 +388,21 @@ export class AtlasBridge {
     });
   }
 
-  async syncAtlasDelivery(order, { fileName, mimeType, fileSize, caption, authorName } = {}) {
+  async syncAtlasDelivery(order, { fileName, mimeType, fileSize, caption, authorName, fileId = null, fileUniqueId = null } = {}) {
     if (!order?.orderId) return { ok: false, skipped: true };
+    const safeMime = mimeType || 'application/octet-stream';
+    const attachments = fileId
+      ? [
+          {
+            id: `docu:${order.orderId}:${fileUniqueId || fileId}`,
+            name: fileName || 'document',
+            type: guessAttachmentType(safeMime, fileName || ''),
+            mimeType: safeMime,
+            size: Number(fileSize || 0),
+            ref: { kind: 'docume', instance: this.instance, orderId: String(order.orderId), fileId },
+          },
+        ]
+      : [];
     return this.syncEvent({
       ...this._basePayload(order),
       externalMsgId: `docu:${order.orderId}:deliver:${Date.now()}`,
@@ -397,8 +410,8 @@ export class AtlasBridge {
       text: caption ? `Готовий переклад (${fileName}): ${caption}` : `Готовий переклад: ${fileName}`,
       author: authorName || 'Менеджер (Atlas)',
       sentAt: new Date().toISOString(),
-      attachments: [],
-      meta: { fileName, mimeType, fileSize },
+      attachments,
+      meta: { fileName, mimeType: safeMime, fileSize },
     });
   }
 

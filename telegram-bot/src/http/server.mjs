@@ -238,6 +238,9 @@ export function createHttpServer({ config, store, siteWebhookHandler, botRouter,
       sendJson(res, 404, { ok: false, error: 'Not found' });
     } catch (err) {
       const code = err?.statusCode || 500;
+      if (code === 500) {
+        console.error('[http] 500', req.method, urlPath, err?.stack || err);
+      }
       sendJson(res, code, { ok: false, error: code === 500 ? 'Internal server error' : err.message });
     }
   });

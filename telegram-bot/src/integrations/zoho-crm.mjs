@@ -199,7 +199,11 @@ export class ZohoCrmClient {
       });
       if (!res.ok) {
         const errTxt = await res.text().catch(() => '');
-        if (res.status === 400 && errTxt.includes('RECORD_IN_BLUEPRINT')) {
+        if (
+          res.status === 400 &&
+          (errTxt.includes('RECORD_IN_BLUEPRINT') || errTxt.includes('MANDATORY_NOT_FOUND') || errTxt.includes('INVALID_DATA')) &&
+          'Stage' in finalDealPayload
+        ) {
           const { Stage: _omitStage, ...payloadWithoutStage } = finalDealPayload;
           const retryRes = await this.fetch(putUrl, {
             method: 'PUT',

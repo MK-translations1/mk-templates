@@ -248,3 +248,31 @@ test('backfillOrders includes delivery phone and document attachments on card', 
   assert.equal(bodies[0].attachments.length, 1);
   assert.equal(bodies[0].attachments[0].name, 'DC-1024_test_01.png');
 });
+
+test('syncAtlasDelivery includes attachment ref when fileId is provided', async () => {
+  const bodies = [];
+  const bridge = new AtlasBridge({
+    ingestUrl: 'https://atlas-worker.example/ingest/docume',
+    ingestSecret: 'secret-123',
+    instance: 'docu_me_bot',
+    fetchImpl: async (_url, init) => {
+      bodies.push(JSON.parse(init.body));
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    },
+  });
+  await bridge.syncAtlasDelivery(
+    { orderId: 'DC-1013', status: ORDER_STATUS.COMPLETED, amount: 1, currency: 'UAH', customer: {} },
+    { fileName: 'ready.pdf', mimeType: 'application/pdf', fileSize: 1234, caption: 'Готово', authorName: 'Оля', fileId: 'BQAC_DELIV', fileUniqueId: 'u_deliv' }
+  );
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0].direction, 'out');
+  assert.equal(bodies[0].attachments.length, 1);
+  assert.deepEqual(bodies[0].attachments[0], {
+    id: 'docu:DC-1013:u_deliv',
+    name: 'ready.pdf',
+    type: 'document',
+    mimeType: 'application/pdf',
+    size: 1234,
+    ref: { kind: 'docume', instance: 'docu_me_bot', orderId: 'DC-1013', fileId: 'BQAC_DELIV' },
+  });
+});

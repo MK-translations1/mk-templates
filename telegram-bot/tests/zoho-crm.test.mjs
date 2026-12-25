@@ -312,3 +312,35 @@ test('ZohoCrmClient retries PUT without Stage on RECORD_IN_BLUEPRINT and preserv
   assert.deepEqual(dealPutBodies[1].Tag, [{ name: 'Оплачено' }]);
   assert.match(dealPutBodies[1].Order_Info, /Статус оплати: ОПЛАЧЕНО/);
 });
+
+test('ZohoCrmClient retries PUT without Stage on MANDATORY_NOT_FOUND or INVALID_DATA', async () => {
+  for (const code of ['MANDATORY_NOT_FOUND', 'INVALID_DATA']) {
+    const dealPutBodies = [];
+    const mockFetch = async (url, options = {}) => {
+      const u = String(url);
+      if (u.includes('/oauth/v2/token')) {
+        return new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600 }), { status: 200 });
+      }
+      if (u.includes('/Contacts/contact_1') && options.method === 'PUT') {
+        return new Response(JSON.stringify({ data: [{ status: 'success', details: { id: 'contact_1' } }] }), { status: 200 });
+      }
+      if (u.endsWith('/crm/v6/Deals/deal_1') && options.method === 'PUT') {
+        const parsed = JSON.parse(options.body);
+        dealPutBodies.push(parsed.data[0]);
+        if (parsed.data[0].Stage !== undefined) {
+          return new Response(JSON.stringify({ data: [{ code, status: 'error' }] }), { status: 400 });
+        }
+        return new Response(JSON.stringify({ data: [{ status: 'success', details: { id: 'deal_1' } }] }), { status: 200 });
+      }
+      throw new Error(`Unexpected fetch: ${options.method} ${u}`);
+    };
+    const client = new ZohoCrmClient(
+      { enabled: true, region: 'eu', clientId: 'c', clientSecret: 's', refreshToken: 'r', pipeline: 'Воронка продажів' },
+      { fetchImpl: mockFetch }
+    );
+    const res = await client.upsertOrder(makeSampleOrder({ zohoRecordId: 'deal_1', zohoContactId: 'contact_1', status: 'COMPLETED' }));
+    assert.equal(res.action, 'updated');
+    assert.equal(dealPutBodies.length, 2);
+    assert.equal('Stage' in dealPutBodies[1], false);
+  }
+});

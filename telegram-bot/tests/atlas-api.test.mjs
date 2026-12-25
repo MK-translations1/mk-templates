@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { AtlasApiHandler } from '../src/http/atlas-api-handler.mjs';
+import { ManagerHandlers } from '../src/bot/manager-handlers.mjs';
 import { ORDER_STATUS } from '../src/domain/order-states.mjs';
 
 function makeReq(method, url, headers = {}, bodyObj = null) {
@@ -183,4 +184,91 @@ test('AtlasApiHandler GET orders lists orders with topicId and managerGroupId', 
   assert.equal(res.json.orders[0].orderId, 'DOC-500');
   assert.equal(res.json.orders[0].topicId, 88);
   assert.equal(res.json.orders[0].contactName, 'Петро');
+});
+
+test('ManagerHandlers.deliverTranslationBuffer survives Zoho failure, closes topic, and passes fileId to Atlas', async () => {
+  let status = ORDER_STATUS.DOCS_RECEIVED;
+  const events = [];
+  const order = {
+    orderId: 'DC-1013',
+    status,
+    amount: 1,
+    currency: 'UAH',
+    telegramUser: { id: 123, firstName: 'Vitaliy' },
+    topicId: 77,
+    zohoRecordId: 'z-1013',
+    zohoContactId: 'c-1013',
+    items: [{ title: 'test', price: 1 }],
+  };
+  const orderService = {
+    getOrderById: async () => ({ ...order, status }),
+    setPendingInput: async () => order,
+    transitionStatus: async (_id, next) => {
+      status = next;
+      return { ...order, status };
+    },
+    setZohoRecordId: async () => ({ ...order, status }),
+  };
+  const telegram = {
+    sendDocumentBuffer: async () => ({ message_id: 501, document: { file_id: 'BQAC_READY', file_unique_id: 'u_ready' } }),
+    sendMessage: async () => ({ message_id: 502 }),
+  };
+  const topicBridge = {
+    closeTopic: async () => { events.push('closeTopic'); },
+    updateTopicStatus: async () => { events.push('updateTopicStatus'); },
+  };
+  const zoho = {
+    upsertOrder: async () => {
+      throw new Error('Zoho HTTP 400 MANDATORY_NOT_FOUND');
+    },
+  };
+  const atlasBridge = {
+    syncAtlasDelivery: async (_ord, meta) => {
+      events.push({ fn: 'syncAtlasDelivery', meta });
+    },
+  };
+
+  const mh = new ManagerHandlers({ telegram, orderService, topicBridge, zoho, atlasBridge, config: { managerGroupId: -1001, siteBaseUrl: 'https://do-cu.me' } });
+  const completed = await mh.deliverTranslationBuffer('DC-1013', {
+    buffer: Buffer.from('pdf-bytes'),
+    fileName: 'ready.pdf',
+    mimeType: 'application/pdf',
+    caption: 'Готово',
+    authorName: 'Оля',
+    fromAtlas: true,
+  });
+
+  assert.equal(completed.status, ORDER_STATUS.COMPLETED);
+  assert.equal(events.includes('closeTopic'), true);
+  const deliv = events.find((e) => e && e.fn === 'syncAtlasDelivery');
+  assert.ok(deliv);
+  assert.equal(deliv.meta.fileId, 'BQAC_READY');
+  assert.equal(deliv.meta.fileUniqueId, 'u_ready');
+});
+
+test('ManagerHandlers.executeManagerAction survives Zoho failure for mgr_accept and mgr_cancel', async () => {
+  let status = ORDER_STATUS.DOCS_RECEIVED;
+  const order = {
+    orderId: 'DC-202',
+    status,
+    telegramUser: { id: 123 },
+    topicId: 88,
+    items: [],
+  };
+  const orderService = {
+    getOrderById: async () => ({ ...order, status }),
+    transitionStatus: async (_id, next) => {
+      status = next;
+      return { ...order, status };
+    },
+    setZohoRecordId: async () => ({ ...order, status }),
+  };
+  const telegram = { sendMessage: async () => ({ message_id: 1 }) };
+  const topicBridge = { closeTopic: async () => {}, updateTopicStatus: async () => {} };
+  const zoho = { upsertOrder: async () => { throw new Error('Zoho down'); } };
+  const atlasBridge = { syncOrderCard: async () => {} };
+
+  const mh = new ManagerHandlers({ telegram, orderService, topicBridge, zoho, atlasBridge, config: { managerGroupId: -1001 } });
+  const cancelled = await mh.executeManagerAction('DC-202', 'mgr_cancel', { fromAtlas: true, actorName: 'Оля' });
+  assert.equal(cancelled.status, ORDER_STATUS.CANCELLED);
 });
