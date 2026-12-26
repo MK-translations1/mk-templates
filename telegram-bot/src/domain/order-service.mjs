@@ -294,6 +294,9 @@ export class OrderService {
    * Uses fallback GET requests to the site API when webhook is delayed.
    */
   async resolveOrderForPaidEntry(token) {
+    if (!TOKEN_RE.test(String(token || ''))) {
+      return { status: 'not_found', allowed: false, order: null, fetchedFromSite: false };
+    }
     let order = await this.store.getByToken(token);
     if (order && isPaidOrBeyond(order.status)) {
       return { status: 'ok', allowed: true, order, fetchedFromSite: false };
@@ -335,6 +338,9 @@ export class OrderService {
   }
 
   async resolveOrderForManagerEntry(token) {
+    if (!TOKEN_RE.test(String(token || ''))) {
+      return { order: null, fetchedFromSite: false };
+    }
     let order = await this.store.getByToken(token);
     if (order) return { order, fetchedFromSite: false };
 

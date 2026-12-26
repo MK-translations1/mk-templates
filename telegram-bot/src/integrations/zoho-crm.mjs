@@ -11,6 +11,10 @@ function cleanRealZohoId(id) {
   return s && !s.startsWith('dryrun_') ? s : null;
 }
 
+function escapeCriteriaValue(value) {
+  return String(value || '').replace(/([\\(),])/g, '\\$1');
+}
+
 const REGION_URLS = {
   eu: { accounts: 'https://accounts.zoho.eu', api: 'https://www.zohoapis.eu' },
   com: { accounts: 'https://accounts.zoho.com', api: 'https://www.zohoapis.com' },
@@ -156,20 +160,20 @@ export class ZohoCrmClient {
   async findContactId(order, token) {
     const email = String(order?.customer?.email || '').trim();
     if (email && email.includes('@')) {
-      const byEmail = await this._searchRecord('Contacts', `(Email:equals:${email})`, token);
+      const byEmail = await this._searchRecord('Contacts', `(Email:equals:${escapeCriteriaValue(email)})`, token);
       if (byEmail) return byEmail;
     }
     const identity = extractClientIdentity(order);
     if (identity.phone) {
-      const byPhone = await this._searchRecord('Contacts', `(Phone:equals:${identity.phone})`, token);
+      const byPhone = await this._searchRecord('Contacts', `(Phone:equals:${escapeCriteriaValue(identity.phone)})`, token);
       if (byPhone) return byPhone;
     }
     const username = String(order?.telegramUser?.username || '').trim().replace(/^@/, '');
     if (username) {
-      const byTg = await this._searchRecord('Contacts', `(Telegram:equals:https://t.me/${username})`, token);
+      const byTg = await this._searchRecord('Contacts', `(Telegram:equals:https://t.me/${escapeCriteriaValue(username)})`, token);
       if (byTg) return byTg;
     } else if (order?.telegramUser?.id) {
-      const byTgId = await this._searchRecord('Contacts', `(Telegram:equals:tg_id:${order.telegramUser.id})`, token);
+      const byTgId = await this._searchRecord('Contacts', `(Telegram:equals:tg_id:${escapeCriteriaValue(order.telegramUser.id)})`, token);
       if (byTgId) return byTgId;
     }
     return null;
@@ -213,10 +217,11 @@ export class ZohoCrmClient {
   }
 
   async findRecordIdByOrderId(orderId, token) {
+    const safeId = escapeCriteriaValue(orderId);
     if (this.orderIdField) {
-      return this._searchRecord(this.module, `(${this.orderIdField}:equals:${orderId})`, token);
+      return this._searchRecord(this.module, `(${this.orderIdField}:equals:${safeId})`, token);
     }
-    return this._searchRecord(this.module, `(Deal_Name:starts_with:DOCU #${orderId})`, token);
+    return this._searchRecord(this.module, `(Deal_Name:starts_with:DOCU #${safeId} )`, token);
   }
 
   async upsertOrder(order) {

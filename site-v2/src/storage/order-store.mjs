@@ -63,8 +63,9 @@ export class FileSiteOrderStore extends MemorySiteOrderStore {
 
   async save(order) {
     const saved = await super.save(order);
-    this._writeChain = this._writeChain.then(() => this._persist());
-    await this._writeChain;
+    const op = this._writeChain.catch(() => {}).then(() => this._persist());
+    this._writeChain = op;
+    await op;
     return saved;
   }
 

@@ -8,11 +8,12 @@ function clone(value) {
  * In-memory order and session store implementing the OrderStore contract.
  */
 export class MemoryOrderStore {
-  constructor() {
+  constructor({ maxProcessedEvents = 5000 } = {}) {
     this.ordersById = new Map();
     this.idByToken = new Map();
     this.activeOrderByUser = new Map();
     this.processedEvents = new Set();
+    this.maxProcessedEvents = Math.max(1, Number(maxProcessedEvents || 5000));
   }
 
   async init() {}
@@ -97,8 +98,16 @@ export class MemoryOrderStore {
   }
 
   async markEventProcessed(eventId) {
-    if (eventId) {
-      this.processedEvents.add(String(eventId));
+    if (!eventId) return;
+    const key = String(eventId);
+    if (this.processedEvents.has(key)) {
+      this.processedEvents.delete(key);
+    }
+    this.processedEvents.add(key);
+    while (this.processedEvents.size > this.maxProcessedEvents) {
+      const oldest = this.processedEvents.values().next().value;
+      if (oldest === undefined) break;
+      this.processedEvents.delete(oldest);
     }
   }
 

@@ -191,8 +191,13 @@ export class WebAppHandler {
     }
 
     if (req.method === 'DELETE' && pathname.startsWith('/api/v1/webapp/files/')) {
+      let docId;
+      try {
+        docId = decodeURIComponent(pathname.slice('/api/v1/webapp/files/'.length));
+      } catch {
+        throw Object.assign(new Error('Некоректне кодування URL'), { statusCode: 400 });
+      }
       const user = this._authenticateRequest(req);
-      const docId = decodeURIComponent(pathname.slice('/api/v1/webapp/files/'.length));
       const token = urlObj.searchParams.get('token') || '';
       const order = await this._authorizeOrder(token, user);
       if (order.status !== ORDER_STATUS.PAID && order.status !== ORDER_STATUS.AWAITING_DOCS) {

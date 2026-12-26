@@ -441,7 +441,7 @@ export class ClientHandlers {
       if (!bound) return;
       if (bound.status === ORDER_STATUS.AWAITING_PAYMENT) {
         const consulted = await this.orderService.transitionStatus(bound.orderId, ORDER_STATUS.MANAGER_CONSULT);
-        await this.topicBridge.ensureOrderTopic(consulted);
+        await this.topicBridge.ensureOrderTopic(consulted, { forceRefresh: true });
         const orders = await this.orderService.listUserOrders(user.id);
         await this.telegram.sendMessage(chatId, formatManagerConsultWelcome(consulted), {
           replyMarkup: managerConsultKeyboard(consulted, orders.length),
@@ -499,6 +499,14 @@ export class ClientHandlers {
     }
     if (order.status === ORDER_STATUS.AWAITING_PAYMENT || order.status === ORDER_STATUS.MANAGER_CONSULT) {
       await this.topicBridge.ensureOrderTopic(order);
+      if (order.status === ORDER_STATUS.MANAGER_CONSULT && Number(order.amount || 0) === 0) {
+        await this.telegram.sendMessage(
+          chatId,
+          'Вітаємо у сервісі <b>DOCU</b>!\n\nНапишіть ваше запитання або надішліть документ, який потрібно перекласти — менеджер відповість вам у цьому чаті.',
+          { replyMarkup: welcomeMenuKeyboard(orders.length) }
+        );
+        return;
+      }
       await this.telegram.sendMessage(chatId, formatManagerConsultWelcome(order), {
         replyMarkup: managerConsultKeyboard(order, orders.length),
       });
@@ -629,6 +637,11 @@ export class ClientHandlers {
     }
     if (mediaGroupKey) {
       this.ackedMediaGroups.add(mediaGroupKey);
+      while (this.ackedMediaGroups.size > 1000) {
+        const oldest = this.ackedMediaGroups.values().next().value;
+        if (oldest === undefined) break;
+        this.ackedMediaGroups.delete(oldest);
+      }
     }
 
     await this._sendOrUpdateChecklist(chatId, user.id, updated, true);

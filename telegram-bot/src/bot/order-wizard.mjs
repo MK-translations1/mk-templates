@@ -34,6 +34,16 @@ export class OrderWizard {
     this.config = config;
     this.callbacks = callbacks;
     this.draftsByUser = new Map();
+    this._testPayingOrders = new Set();
+  }
+
+  _pruneStaleDrafts(maxAgeMs = 2 * 60 * 60 * 1000) {
+    const cutoff = Date.now() - maxAgeMs;
+    for (const [uid, draft] of this.draftsByUser.entries()) {
+      if (draft?.updatedAt && draft.updatedAt < cutoff) {
+        this.draftsByUser.delete(uid);
+      }
+    }
   }
 
   isAwaitingInput(userId) {
@@ -57,6 +67,7 @@ export class OrderWizard {
   }
 
   async start(chatId, user, messageId = null) {
+    this._pruneStaleDrafts();
     const userId = Number(user.id);
     this.draftsByUser.set(userId, {
       step: 'lang',
@@ -65,6 +76,7 @@ export class OrderWizard {
       items: {},
       email: null,
       messageId,
+      updatedAt: Date.now(),
     });
     await this._showLanguageStep(chatId, userId, messageId);
   }
@@ -352,33 +364,44 @@ export class OrderWizard {
       await this.telegram.sendMessage(chatId, 'Тестова оплата вимкнена в production-режимі.');
       return;
     }
-    const order = await this.orderService.getOrderById(orderId);
-    if (!order) {
-      await this.telegram.sendMessage(chatId, 'Замовлення не знайдено.');
-      return;
-    }
-
-    const paidRes = await this.orderService.handleOrderPaid({
-      event: 'order.paid',
-      event_id: null,
-      order_id: order.orderId,
-      order_token: order.orderToken,
-      status: 'paid',
-      payment_id: `sim_tg_${Date.now()}`,
-      paid_at: new Date().toISOString(),
-    });
-
-    let updated = paidRes.order;
-    if (this.zoho) {
-      const zohoRes = await this.zoho.upsertOrder(updated);
-      if (zohoRes?.recordId && (zohoRes.recordId !== updated.zohoRecordId || (zohoRes.contactId && !updated.zohoContactId))) {
-        updated = await this.orderService.setZohoRecordId(updated.orderId, zohoRes.recordId, zohoRes.contactId || null);
+    if (this._testPayingOrders.has(orderId)) return;
+    this._testPayingOrders.add(orderId);
+    try {
+      const order = await this.orderService.getOrderById(orderId);
+      if (!order) {
+        await this.telegram.sendMessage(chatId, 'Замовлення не знайдено.');
+        return;
       }
-    }
 
-    await this.topicBridge.ensureOrderTopic(updated, { forceRefresh: true });
-    if (this.callbacks.onOrderPaidInBot) {
-      await this.callbacks.onOrderPaidInBot(chatId, user, updated);
+      const paidRes = await this.orderService.handleOrderPaid({
+        event: 'order.paid',
+        event_id: null,
+        order_id: order.orderId,
+        order_token: order.orderToken,
+        status: 'paid',
+        payment_id: `sim_tg_${Date.now()}`,
+        paid_at: new Date().toISOString(),
+      });
+
+      let updated = paidRes.order;
+      if (this.zoho) {
+        try {
+          const zohoRes = await this.zoho.upsertOrder(updated);
+          if (zohoRes?.recordId && (zohoRes.recordId !== updated.zohoRecordId || (zohoRes.contactId && !updated.zohoContactId))) {
+            updated = await this.orderService.setZohoRecordId(updated.orderId, zohoRes.recordId, zohoRes.contactId || null);
+          }
+        } catch (err) {
+          console.warn(`[zoho] test_pay upsertOrder failed for ${updated.orderId}:`, err?.message || err);
+        }
+      }
+
+      if (this.callbacks.onOrderPaidInBot) {
+        await this.callbacks.onOrderPaidInBot(chatId, user, updated);
+      } else {
+        await this.topicBridge.ensureOrderTopic(updated, { forceRefresh: true });
+      }
+    } finally {
+      this._testPayingOrders.delete(orderId);
     }
   }
 

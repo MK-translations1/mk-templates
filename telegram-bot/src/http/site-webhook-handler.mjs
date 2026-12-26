@@ -36,6 +36,12 @@ export class SiteWebhookHandler {
 
   async _onOrderCreated(payload) {
     const res = await this.orderService.handleOrderCreated(payload);
+    if (!res.duplicate && res.order && res.order.status === ORDER_STATUS.PAID) {
+      let order = await this._safeZohoUpsert(res.order);
+      if (this.topicBridge) {
+        await this.topicBridge.ensureOrderTopic(order);
+      }
+    }
     return { ok: true, duplicate: res.duplicate, orderId: res.order?.orderId };
   }
 
@@ -92,7 +98,7 @@ export class SiteWebhookHandler {
           : order;
       const userOrders = await this.orderService.listUserOrders(updated.telegramUser.id);
       try {
-        await this.telegram.sendMessage(
+        const sent = await this.telegram.sendMessage(
           updated.telegramUser.id,
           formatAskDocsMessage(updated, { webappBaseUrl: this.config.webappBaseUrl }),
           {
@@ -101,6 +107,9 @@ export class SiteWebhookHandler {
             }),
           }
         );
+        if (sent?.message_id) {
+          await this.orderService.setChecklistMessageId(updated.orderId, sent.message_id);
+        }
       } catch (err) {
         console.warn(`[webhook][telegram] askDocs failed for ${updated.orderId}:`, err?.message || err);
       }

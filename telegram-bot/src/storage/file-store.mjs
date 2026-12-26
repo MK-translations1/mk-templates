@@ -43,12 +43,13 @@ export class FileOrderStore extends MemoryOrderStore {
 
   flush() {
     const snapshot = JSON.stringify(this.exportState(), null, 2);
-    this._writeQueue = this._writeQueue.then(async () => {
+    const op = this._writeQueue.catch(() => {}).then(async () => {
       await fs.mkdir(path.dirname(this.filePath), { recursive: true });
       const tmpPath = `${this.filePath}.tmp`;
       await fs.writeFile(tmpPath, snapshot, 'utf8');
       await fs.rename(tmpPath, this.filePath);
     });
-    return this._writeQueue;
+    this._writeQueue = op;
+    return op;
   }
 }

@@ -55,6 +55,18 @@ function timingSafeMatch(actual, expected) {
   return bufA.length > 0 && bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
 }
 
+function safeDecodeSegment(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw Object.assign(new Error('Invalid URL encoding'), { statusCode: 400 });
+  }
+}
+
+function sanitizeHeaderFilename(name) {
+  return encodeURIComponent(String(name || 'document').replace(/[\r\n"/\\]+/g, '_'));
+}
+
 const SITE_WEBHOOK_ROUTES = new Set(['order-created', 'order-paid', 'order-updated', 'order-cancelled']);
 
 /**
@@ -88,7 +100,7 @@ export function createHttpServer({ config, store, siteWebhookHandler, botRouter,
       }
 
       if (req.method === 'GET' && urlPath.startsWith('/pay/')) {
-        const token = decodeURIComponent(urlPath.slice('/pay/'.length)).replace(/\/+$/, '');
+        const token = safeDecodeSegment(urlPath.slice('/pay/'.length)).replace(/\/+$/, '');
         const order = store?.getByToken ? await store.getByToken(token) : null;
         if (!order) {
           sendHtml(res, 404, '<h1>Замовлення не знайдено</h1>');
@@ -132,7 +144,7 @@ export function createHttpServer({ config, store, siteWebhookHandler, botRouter,
             res.writeHead(result.statusCode || 200, {
               'Content-Type': result.contentType || 'application/octet-stream',
               'Content-Length': result.buffer.length,
-              ...(result.fileName ? { 'Content-Disposition': `inline; filename="${encodeURIComponent(result.fileName)}"` } : {}),
+              ...(result.fileName ? { 'Content-Disposition': `inline; filename="${sanitizeHeaderFilename(result.fileName)}"` } : {}),
             });
             res.end(result.buffer);
             return;

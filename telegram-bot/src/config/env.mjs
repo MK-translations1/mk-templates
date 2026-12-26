@@ -148,8 +148,12 @@ export function validateConfig(config) {
     if (config.telegramMode === 'webhook' && !config.telegramWebhookSecret) {
       errors.push('TELEGRAM_WEBHOOK_SECRET обязателен в режиме webhook');
     }
-    if (config.zoho.enabled && (!config.zoho.clientId || !config.zoho.clientSecret || !config.zoho.refreshToken)) {
-      errors.push('Учётные данные ZOHO_CLIENT_ID / ZOHO_CLIENT_SECRET / ZOHO_REFRESH_TOKEN обязательны при ZOHO_ENABLED=true');
+    const activeRefresh =
+      config.zoho.env === 'sandbox'
+        ? config.zoho.sandboxRefreshToken || config.zoho.refreshToken
+        : config.zoho.refreshToken;
+    if (config.zoho.enabled && (!config.zoho.clientId || !config.zoho.clientSecret || !activeRefresh)) {
+      errors.push('Учётные данные ZOHO_CLIENT_ID / ZOHO_CLIENT_SECRET / refresh token обязательны при ZOHO_ENABLED=true');
     }
   }
 

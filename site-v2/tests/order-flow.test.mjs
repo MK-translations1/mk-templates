@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
-import { MemorySiteOrderStore } from '../src/storage/order-store.mjs';
+import { FileSiteOrderStore, MemorySiteOrderStore } from '../src/storage/order-store.mjs';
 import { BotWebhookClient } from '../src/integrations/bot-webhook-client.mjs';
 import { SiteOrderService } from '../src/domain/order-service.mjs';
 import { createSiteServer } from '../src/http/server.mjs';
@@ -222,5 +224,21 @@ test('POST /api/orders/:token/test-pay returns 403 when enableTestPayment is fal
     assert.equal(res.status, 403);
   } finally {
     await app.close();
+  }
+});
+
+test('FileSiteOrderStore recovers write queue after a transient write failure', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'site-v2-m1-'));
+  try {
+    const blocker = path.join(tmpDir, 'blocker');
+    await fs.writeFile(blocker, 'x', 'utf8');
+    const store = new FileSiteOrderStore(path.join(blocker, 'orders.json'));
+    await assert.rejects(() => store.save({ orderId: 'DC-1', orderToken: 'tok_1' }));
+    store.filePath = path.join(tmpDir, 'orders.json');
+    await store.save({ orderId: 'DC-2', orderToken: 'tok_2' });
+    const parsed = JSON.parse(await fs.readFile(store.filePath, 'utf8'));
+    assert.equal(parsed.orders.length, 2);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });

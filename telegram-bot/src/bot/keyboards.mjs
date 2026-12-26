@@ -24,6 +24,14 @@ export function managerConsultKeyboard(order, userOrdersCount = 1) {
 }
 
 export function unpaidPaymentKeyboard(order) {
+  if (Number(order.amount || 0) === 0) {
+    return {
+      inline_keyboard: [
+        [{ text: '🌐 Оформити на do-cu.me', url: order.paymentUrl, style: 'success' }],
+        [{ text: '🛒 Оформити замовлення в боті', callback_data: 'wiz:start', style: 'primary' }],
+      ],
+    };
+  }
   return {
     inline_keyboard: [
       [{ text: '💳 Оплатити замовлення', url: order.paymentUrl, style: 'success' }],

@@ -42,7 +42,7 @@ export function formatTopicTitle(order) {
 
 export function formatManagerCard(order) {
   const tg = order.telegramUser
-    ? `@${escapeHtml(order.telegramUser.username || 'id:' + order.telegramUser.id)} (ID: ${order.telegramUser.id})`
+    ? `${order.telegramUser.username ? '@' + escapeHtml(order.telegramUser.username) : 'id:' + order.telegramUser.id} (ID: ${order.telegramUser.id})`
     : 'ще не зайшов у бот';
   const lines = [
     `<b>Замовлення #${escapeHtml(order.orderId)}</b>`,

@@ -2,8 +2,16 @@ import crypto from 'node:crypto';
 import { buildOrderMeta, extractClientName } from '../integrations/atlas-bridge.mjs';
 import { ORDER_STATUS, canTransition } from '../domain/order-states.mjs';
 
-const MAX_DELIVER_JSON_BYTES = 32 * 1024 * 1024; // 32 MB JSON (~24 MB binary base64)
+const MAX_DELIVER_JSON_BYTES = 36 * 1024 * 1024; // 36 MB JSON (~27 MB binary base64)
 const MAX_TOTAL_DELIVER_BYTES = 25 * 1024 * 1024;
+
+function safeDecode(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw Object.assign(new Error('Invalid URL encoding'), { statusCode: 400 });
+  }
+}
 const TG_FILE_ID_RE = /^[A-Za-z0-9_-]{10,200}$/;
 const ALLOWED_ACTIONS = new Set(['mgr_pay', 'mgr_accept', 'mgr_more_docs', 'mgr_complete', 'mgr_cancel']);
 
@@ -73,7 +81,7 @@ export class AtlasApiHandler {
     }
 
     if (req.method === 'POST' && pathname === '/api/v1/atlas/backfill') {
-      if (!this.atlasBridge) {
+      if (!this.atlasBridge || !this.atlasBridge.isConfigured?.()) {
         return { statusCode: 503, json: { ok: false, error: 'AtlasBridge not configured' } };
       }
       const orders = this.store?.ordersById ? Array.from(this.store.ordersById.values()) : [];
@@ -110,7 +118,7 @@ export class AtlasApiHandler {
 
     const orderMatch = pathname.match(/^\/api\/v1\/atlas\/orders\/([^/]+)$/);
     if (req.method === 'GET' && orderMatch) {
-      const orderId = decodeURIComponent(orderMatch[1]);
+      const orderId = safeDecode(orderMatch[1]);
       const order = await this.orderService.getOrderById(orderId);
       if (!order) return { statusCode: 404, json: { ok: false, error: 'Order not found' } };
       return {
@@ -125,7 +133,7 @@ export class AtlasApiHandler {
 
     const subMatch = pathname.match(/^\/api\/v1\/atlas\/orders\/([^/]+)\/(reply|action|deliver|send-file)$/);
     if (req.method === 'POST' && subMatch) {
-      const orderId = decodeURIComponent(subMatch[1]);
+      const orderId = safeDecode(subMatch[1]);
       const sub = subMatch[2];
       const maxBytes = sub === 'deliver' || sub === 'send-file' ? MAX_DELIVER_JSON_BYTES : 1024 * 1024;
       const raw = await readRawBodyFn(req, maxBytes);
@@ -155,7 +163,15 @@ export class AtlasApiHandler {
       return { statusCode: 409, json: { ok: false, error: 'client_not_in_bot' } };
     }
 
-    const sent = await this.telegram.sendMessage(order.telegramUser.id, escapeHtml(text));
+    let sent;
+    try {
+      sent = await this.telegram.sendMessage(order.telegramUser.id, escapeHtml(text));
+    } catch (err) {
+      if (err?.telegramErrorCode === 403 || err?.statusCode === 403 || /forbidden|blocked/i.test(String(err?.message || ''))) {
+        return { statusCode: 409, json: { ok: false, error: 'client_blocked_bot' } };
+      }
+      throw err;
+    }
 
     if (this.config.managerGroupId && order.topicId) {
       const author = body.authorName ? String(body.authorName).trim() : 'Atlas';
@@ -308,7 +324,15 @@ export class AtlasApiHandler {
       if (!this.uploadStore?.readFile) {
         return { statusCode: 503, json: { ok: false, error: 'UploadStore not available' } };
       }
-      const buffer = await this.uploadStore.readFile(storagePath);
+      let buffer;
+      try {
+        buffer = await this.uploadStore.readFile(storagePath);
+      } catch (err) {
+        if (err?.code === 'ENOENT' || err?.statusCode === 404) {
+          return { statusCode: 404, json: { ok: false, error: 'File not found' } };
+        }
+        throw err;
+      }
       return {
         statusCode: 200,
         buffer,
@@ -322,10 +346,21 @@ export class AtlasApiHandler {
         return { statusCode: 400, json: { ok: false, error: 'Invalid fileId format' } };
       }
       const doc = (order?.documents || []).find((d) => d.fileId === fileId);
-      const { buffer } = await this.telegram.downloadFile(fileId);
+      let fileRes;
+      try {
+        fileRes = await this.telegram.downloadFile(fileId);
+      } catch (err) {
+        if (err?.code === 'FILE_TOO_BIG') {
+          return { statusCode: 413, json: { ok: false, error: 'File exceeds Telegram 20 MB limit' } };
+        }
+        if (err?.code === 'ENOENT' || err?.statusCode === 404) {
+          return { statusCode: 404, json: { ok: false, error: 'File not found' } };
+        }
+        throw err;
+      }
       return {
         statusCode: 200,
-        buffer,
+        buffer: fileRes.buffer,
         contentType: doc?.mimeType || 'application/octet-stream',
         fileName: doc?.fileName || 'document',
       };

@@ -71,7 +71,11 @@ export function extractClientPhone(order) {
 
 export function buildOrderMeta(order, zohoUrlTemplate = '') {
   const tpl = String(zohoUrlTemplate || '').trim();
-  const zohoUrl = order?.zohoRecordId && tpl ? tpl.replace('{id}', String(order.zohoRecordId)) : null;
+  const cleanRecordId =
+    order?.zohoRecordId && !String(order.zohoRecordId).startsWith('dryrun_') ? String(order.zohoRecordId) : null;
+  const cleanContactId =
+    order?.zohoContactId && !String(order.zohoContactId).startsWith('dryrun_') ? String(order.zohoContactId) : null;
+  const zohoUrl = cleanRecordId && tpl ? tpl.replace('{id}', cleanRecordId) : null;
   const email = String(order?.customer?.email || '').trim() || null;
   const phone = extractClientPhone(order);
   return {
@@ -82,8 +86,8 @@ export function buildOrderMeta(order, zohoUrlTemplate = '') {
     currency: order?.currency || 'UAH',
     email,
     phone,
-    crmContactId: order?.zohoContactId ? String(order.zohoContactId) : null,
-    crmRecordId: order?.zohoRecordId ? String(order.zohoRecordId) : null,
+    crmContactId: cleanContactId,
+    crmRecordId: cleanRecordId,
     zohoUrl,
     delivery: order?.delivery || null,
     translatorComment: order?.translatorComment || null,

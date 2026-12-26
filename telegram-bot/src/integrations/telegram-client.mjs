@@ -113,11 +113,14 @@ export class TelegramClient {
   }
 
   sendPhoto(chatId, fileIdOrUrl, options = {}) {
+    const threadId = options.message_thread_id ?? options.messageThreadId;
     return this.callApi('sendPhoto', {
       chat_id: chatId,
       photo: fileIdOrUrl,
       ...(options.caption ? { caption: options.caption } : {}),
-      ...(options.messageThreadId ? { message_thread_id: options.messageThreadId } : {}),
+      ...(options.parseMode ? { parse_mode: options.parseMode } : {}),
+      ...(threadId ? { message_thread_id: threadId } : {}),
+      ...(options.replyMarkup ? { reply_markup: options.replyMarkup } : {}),
     });
   }
 

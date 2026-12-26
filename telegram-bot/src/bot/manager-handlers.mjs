@@ -11,6 +11,13 @@ const SERVICE_KEYS = [
   'left_chat_member',
 ];
 
+function escapeHtml(text) {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 function isRelayableGroupMessage(message) {
   if (!message) return false;
   if (SERVICE_KEYS.some((k) => message[k] !== undefined)) return false;
@@ -155,7 +162,7 @@ export class ManagerHandlers {
     const order = await this.orderService.getOrderById(orderId);
     if (!order) throw new Error(`Заказ не найден: ${orderId}`);
     const targetThreadId = threadId || order.topicId;
-    const actorTag = fromAtlas && actorName ? ` (${actorName} · Atlas)` : '';
+    const actorTag = fromAtlas && actorName ? ` (${escapeHtml(actorName)} · Atlas)` : '';
 
     if (action === 'mgr_pay') {
       if (isPaidOrBeyond(order.status) || order.status === ORDER_STATUS.CANCELLED || order.status === ORDER_STATUS.REFUNDED) {
@@ -246,6 +253,9 @@ export class ManagerHandlers {
     }
 
     if (action === 'mgr_complete') {
+      if (fromAtlas) {
+        return order;
+      }
       if (order.status === ORDER_STATUS.COMPLETED || !canTransition(order.status, ORDER_STATUS.COMPLETED)) {
         return order;
       }
@@ -311,7 +321,7 @@ export class ManagerHandlers {
     let sentTopicDoc = null;
     if (this.config.managerGroupId && order.topicId && this.telegram?.sendDocumentBuffer) {
       try {
-        const tag = fromAtlas && authorName ? ` [${authorName} · Atlas]` : '';
+        const tag = fromAtlas && authorName ? ` [${escapeHtml(authorName)} · Atlas]` : '';
         sentTopicDoc = await this.telegram.sendDocumentBuffer(this.config.managerGroupId, buffer, fileName, mimeType, {
           messageThreadId: order.topicId,
           caption: `📎${tag}${caption ? ` ${caption}` : ''}`,
@@ -369,7 +379,7 @@ export class ManagerHandlers {
       let sentTopicDoc = null;
       if (this.config.managerGroupId && order.topicId && this.telegram?.sendDocumentBuffer) {
         try {
-          const tag = fromAtlas && authorName ? ` (${authorName} · Atlas)` : '';
+          const tag = fromAtlas && authorName ? ` (${escapeHtml(authorName)} · Atlas)` : '';
           sentTopicDoc = await this.telegram.sendDocumentBuffer(this.config.managerGroupId, f.buffer, f.fileName, safeMime, {
             messageThreadId: order.topicId,
             caption: `✅ Готовий переклад надіслано клієнту${tag}${isLast && caption ? `: ${caption}` : ''}`,

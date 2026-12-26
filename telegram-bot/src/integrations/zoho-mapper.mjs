@@ -193,17 +193,15 @@ export function buildDealPayload(order, options = {}) {
     `Telegram: ${tgUser}`,
     `Оплата WayForPay: ${order.paymentId || 'очікується'} (${order.amount || 0} ${currency})`,
     `Посилання: ${order.orderUrl || '—'}`,
-    '',
-    'Склад кошика:',
-    formatCartForOrderInfo(order),
   ];
 
   if (order.delivery) {
-    infoLines.push('', `Доставка оригіналу: ${order.delivery}`);
+    infoLines.push(`Доставка оригіналу: ${order.delivery}`);
   }
   if (Array.isArray(order.documents) && order.documents.length > 0) {
-    infoLines.push('', `Завантажено файлів у бот: ${order.documents.length}`);
+    infoLines.push(`Завантажено файлів у бот: ${order.documents.length}`);
   }
+  infoLines.push('', 'Склад кошика:', formatCartForOrderInfo(order));
 
   const payload = {
     Deal_Name: dealName,

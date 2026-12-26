@@ -137,4 +137,37 @@ export class DiskUploadStore {
       if (err?.code !== 'ENOENT') throw err;
     }
   }
+
+  async cleanupOldFiles({ maxAgeMs = 30 * 24 * 60 * 60 * 1000, activeStoragePaths = null, nowMs = Date.now() } = {}) {
+    let deletedFiles = 0;
+    const cutoff = nowMs - Number(maxAgeMs);
+    let entries;
+    try {
+      entries = await fs.readdir(this.baseDir, { withFileTypes: true });
+    } catch (err) {
+      if (err?.code === 'ENOENT') return { deletedFiles: 0 };
+      throw err;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const subDir = path.join(this.baseDir, entry.name);
+      const files = await fs.readdir(subDir, { withFileTypes: true }).catch(() => []);
+      for (const f of files) {
+        if (!f.isFile()) continue;
+        const relPath = path.join(entry.name, f.name);
+        if (activeStoragePaths && activeStoragePaths.has(relPath)) continue;
+        const fullPath = path.join(subDir, f.name);
+        const st = await fs.stat(fullPath).catch(() => null);
+        if (st && st.mtimeMs <= cutoff) {
+          await fs.unlink(fullPath).catch(() => {});
+          deletedFiles += 1;
+        }
+      }
+      const remaining = await fs.readdir(subDir).catch(() => []);
+      if (remaining.length === 0) {
+        await fs.rmdir(subDir).catch(() => {});
+      }
+    }
+    return { deletedFiles };
+  }
 }
