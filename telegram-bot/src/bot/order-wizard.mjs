@@ -310,14 +310,19 @@ export class OrderWizard {
     });
 
     let bound = await this.orderService.bindTelegramUser(orderId, user);
-    await this.topicBridge.ensureOrderTopic(bound, { forceRefresh: true });
 
     if (this.zoho) {
-      const zohoRes = await this.zoho.upsertOrder(bound);
-      if (zohoRes?.recordId) {
-        bound = await this.orderService.setZohoRecordId(bound.orderId, zohoRes.recordId, zohoRes.contactId || null);
+      try {
+        const zohoRes = await this.zoho.upsertOrder(bound);
+        if (zohoRes?.recordId) {
+          bound = await this.orderService.setZohoRecordId(bound.orderId, zohoRes.recordId, zohoRes.contactId || null);
+        }
+      } catch (err) {
+        console.warn('[zoho] wizard upsertOrder failed:', err?.message || err);
       }
     }
+
+    await this.topicBridge.ensureOrderTopic(bound, { forceRefresh: true });
 
     this.draftsByUser.delete(userId);
 

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { AtlasApiHandler } from '../src/http/atlas-api-handler.mjs';
 import { ManagerHandlers } from '../src/bot/manager-handlers.mjs';
+import { TopicBridge } from '../src/bot/topic-bridge.mjs';
 import { ORDER_STATUS } from '../src/domain/order-states.mjs';
 
 function makeReq(method, url, headers = {}, bodyObj = null) {
@@ -480,4 +481,96 @@ test('AtlasApiHandler POST deliver accepts multi-file array with caption', async
   assert.equal(deps.calls[0].fn, 'deliverTranslationBuffer');
   assert.equal(deps.calls[0].files.length, 2);
   assert.equal(deps.calls[0].caption, 'Готові документи');
+});
+
+test('TopicBridge.updateTopicStatus forwards stripped noteText to Atlas syncOrderCard', async () => {
+  const syncCalls = [];
+  const bridge = new TopicBridge({
+    telegram: {
+      editForumTopic: async () => true,
+      sendMessage: async () => ({ message_id: 1 }),
+    },
+    orderService: { setTopicId: async (_id, t) => ({ topicId: t }) },
+    atlasBridge: {
+      isConfigured: () => true,
+      syncOrderCard: async (_order, opts) => syncCalls.push(opts),
+    },
+    config: { managerGroupId: -1001 },
+  });
+  await bridge.updateTopicStatus(
+    { orderId: 'DC-10', status: ORDER_STATUS.PAID, topicId: 55, items: [] },
+    '<b>⏰ Замовлення #DC-10 оплачено понад 30 хв тому</b><br>Email: a@b.com &amp; more'
+  );
+  assert.equal(syncCalls.length, 1);
+  assert.equal(syncCalls[0].eventType, 'status_updated');
+  assert.equal(syncCalls[0].text, '⏰ Замовлення #DC-10 оплачено понад 30 хв тому\nEmail: a@b.com & more');
+});
+
+test('ManagerHandlers._deliverCompletedTranslation logs completion card as direction out with manager author', async () => {
+  let status = ORDER_STATUS.IN_PROGRESS;
+  const cardCalls = [];
+  const mgrCalls = [];
+  const order = {
+    orderId: 'DC-606',
+    status,
+    telegramUser: { id: 123 },
+    topicId: 77,
+    items: [],
+  };
+  const orderService = {
+    getOrderById: async () => ({ ...order, status }),
+    setPendingInput: async () => ({ ...order, status }),
+    transitionStatus: async (_id, next) => {
+      status = next;
+      return { ...order, status };
+    },
+    setZohoRecordId: async () => ({ ...order, status }),
+  };
+  const telegram = {
+    copyMessage: async () => ({ message_id: 2 }),
+    sendMessage: async () => ({ message_id: 3 }),
+  };
+  const topicBridge = { closeTopic: async () => {} };
+  const atlasBridge = {
+    syncManagerMessage: async (_ord, _msg, opts) => mgrCalls.push(opts),
+    syncOrderCard: async (_ord, opts) => cardCalls.push(opts),
+  };
+  const mh = new ManagerHandlers({ telegram, orderService, topicBridge, atlasBridge, config: { managerGroupId: -1001 } });
+  await mh._deliverCompletedTranslation(order, {
+    message_id: 90,
+    chat: { id: -1001 },
+    from: { first_name: 'Оля', last_name: 'Коваленко' },
+    document: { file_id: 'BQAC_DONE', file_unique_id: 'u_done', file_name: 'done.pdf' },
+  });
+  assert.equal(mgrCalls[0]?.authorName, 'Оля Коваленко');
+  assert.equal(cardCalls.length, 1);
+  assert.equal(cardCalls[0].eventType, 'completed');
+  assert.equal(cardCalls[0].direction, 'out');
+  assert.equal(cardCalls[0].author, 'Оля Коваленко');
+  assert.match(cardCalls[0].text, /DC-606/);
+});
+
+test('ManagerHandlers mgr_pay on 0 UAH DIRECT order sends site/bot order text without (0 UAH)', async () => {
+  const sent = [];
+  const order = {
+    orderId: 'DIRECT-999',
+    status: ORDER_STATUS.MANAGER_CONSULT,
+    amount: 0,
+    currency: 'UAH',
+    paymentUrl: 'https://do-cu.me',
+    telegramUser: { id: 777 },
+    topicId: 12,
+    items: [],
+  };
+  const orderService = { getOrderById: async () => order };
+  const telegram = { sendMessage: async (chatId, text, opts) => { sent.push({ chatId, text, opts }); return { message_id: 1 }; } };
+  const atlasBridge = { syncOrderCard: async () => {} };
+  const mh = new ManagerHandlers({ telegram, orderService, topicBridge: {}, atlasBridge, config: { managerGroupId: -1001 } });
+
+  await mh.executeManagerAction('DIRECT-999', 'mgr_pay', { actorName: 'Оля', fromAtlas: true });
+  const clientMsg = sent.find((m) => m.chatId === 777);
+  assert.ok(clientMsg);
+  assert.doesNotMatch(clientMsg.text, /0 UAH/);
+  assert.match(clientMsg.text, /do-cu\.me/);
+  assert.match(clientMsg.text, /\/new/);
 });

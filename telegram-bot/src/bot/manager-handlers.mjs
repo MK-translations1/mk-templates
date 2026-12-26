@@ -103,21 +103,26 @@ export class ManagerHandlers {
     const actorTag = fromAtlas && actorName ? ` (${actorName} · Atlas)` : '';
 
     if (action === 'mgr_pay') {
+      const hasAmount = Number(order.amount || 0) > 0;
+      const clientText = hasAmount
+        ? `Посилання для оплати замовлення <b>#${order.orderId}</b> (${order.amount} ${order.currency}):`
+        : 'Оформити та оплатити замовлення можна на сайті do-cu.me або через команду /new у цьому боті:';
       if (order.telegramUser?.id) {
-        await this.telegram.sendMessage(
-          order.telegramUser.id,
-          `Посилання для оплати замовлення <b>#${order.orderId}</b> (${order.amount} ${order.currency}):`,
-          { replyMarkup: unpaidPaymentKeyboard(order) }
-        );
+        await this.telegram.sendMessage(order.telegramUser.id, clientText, {
+          replyMarkup: unpaidPaymentKeyboard(order),
+        });
       }
+      const topicText = hasAmount
+        ? `💳 Посилання на оплату надіслано клієнту${actorTag}.`
+        : `💳 Посилання на сайт для оформлення надіслано клієнту${actorTag}.`;
       if (this.config.managerGroupId && targetThreadId) {
-        await this.telegram.sendMessage(this.config.managerGroupId, `💳 Посилання на оплату надіслано клієнту${actorTag}.`, {
+        await this.telegram.sendMessage(this.config.managerGroupId, topicText, {
           messageThreadId: targetThreadId,
         });
       }
       await this.atlasBridge?.syncOrderCard(order, {
         eventType: 'mgr_pay',
-        text: `💳 Посилання на оплату надіслано клієнту${actorTag}.`,
+        text: topicText,
         direction: 'out',
         author: actorName || 'Менеджер',
       });
@@ -340,7 +345,16 @@ export class ManagerHandlers {
     let completed = await this.orderService.transitionStatus(order.orderId, ORDER_STATUS.COMPLETED);
     completed = await this._safeZohoUpsert(completed);
     await this.topicBridge.closeTopic(completed, { skipAtlasSync: true });
-    await this.atlasBridge?.syncManagerMessage(completed, message);
-    await this.atlasBridge?.syncOrderCard(completed, { eventType: 'completed' });
+    const mgrName =
+      [message.from?.first_name, message.from?.last_name].filter(Boolean).join(' ').trim() ||
+      message.from?.username ||
+      'Менеджер (Telegram)';
+    await this.atlasBridge?.syncManagerMessage(completed, message, { authorName: mgrName });
+    await this.atlasBridge?.syncOrderCard(completed, {
+      eventType: 'completed',
+      text: `✅ Замовлення #${completed.orderId} виконано (${mgrName} · Telegram).`,
+      direction: 'out',
+      author: mgrName,
+    });
   }
 }

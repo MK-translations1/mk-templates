@@ -283,3 +283,107 @@ test('OrderWizard wiz:direct opens consultation topic without requiring email', 
   assert.equal(telegram.createdTopics.length, 1);
   assert.match(telegram.sentMessages.at(-1).text, /менеджер/i);
 });
+
+test('OrderWizard runs Zoho upsert BEFORE topic creation / Atlas sync so Zoho ID lands immediately, and survives Zoho failure', async () => {
+  const events = [];
+  const store = new MemoryOrderStore();
+  const telegram = {
+    sentMessages: [],
+    editedMessages: [],
+    async sendMessage(chatId, text, opts = {}) {
+      const msg = { message_id: this.sentMessages.length + 1, chat: { id: chatId }, text, ...opts };
+      this.sentMessages.push(msg);
+      return msg;
+    },
+    async editMessageText(chatId, messageId, text, opts = {}) {
+      return { message_id: messageId, chat: { id: chatId }, text, ...opts };
+    },
+    async createForumTopic(chatId, name) {
+      events.push('createForumTopic');
+      return { message_thread_id: 701, chatId, name };
+    },
+    async editForumTopic() {
+      return true;
+    },
+    async answerCallbackQuery() {
+      return true;
+    },
+  };
+  const atlasBridge = {
+    isConfigured: () => true,
+    async syncOrderCard(order) {
+      events.push({ op: 'syncOrderCard', zohoRecordId: order.zohoRecordId, zohoContactId: order.zohoContactId });
+    },
+  };
+  let shouldFailZoho = false;
+  const zoho = {
+    async upsertOrder(order) {
+      events.push('zoho.upsertOrder');
+      if (shouldFailZoho) throw new Error('Zoho temporarily unavailable');
+      return { recordId: `zoho_${order.orderId}`, contactId: `zc_${order.orderId}` };
+    },
+  };
+  const config = {
+    managerGroupId: -1000000000001,
+    siteBaseUrl: 'https://do-cu.me',
+    zohoUrlTemplate: 'https://crm.zoho.eu/crm/tab/Potentials/{id}',
+    enableTestPaymentButton: false,
+  };
+  const orderService = new OrderService({ store, config });
+  const topicBridge = new TopicBridge({ telegram, orderService, atlasBridge, config });
+  const router = new BotRouter({ telegram, orderService, topicBridge, zoho, atlasBridge, config });
+
+  const user = { id: 4004, username: 'wizard_zoho', first_name: 'Анна' };
+  const runWizardConfirm = async () => {
+    await router.handleUpdate({
+      update_id: 1,
+      callback_query: { id: 'c1', from: user, message: { message_id: 1, chat: { id: user.id, type: 'private' } }, data: 'wiz:start' },
+    });
+    await router.handleUpdate({
+      update_id: 2,
+      callback_query: { id: 'c2', from: user, message: { message_id: 1, chat: { id: user.id, type: 'private' } }, data: 'wiz:lang:en' },
+    });
+    await router.handleUpdate({
+      update_id: 3,
+      callback_query: { id: 'c3', from: user, message: { message_id: 1, chat: { id: user.id, type: 'private' } }, data: 'wiz:doc:passport' },
+    });
+    await router.handleUpdate({
+      update_id: 4,
+      callback_query: { id: 'c4', from: user, message: { message_id: 1, chat: { id: user.id, type: 'private' } }, data: 'wiz:step_extras' },
+    });
+    await router.handleUpdate({
+      update_id: 5,
+      callback_query: { id: 'c5', from: user, message: { message_id: 1, chat: { id: user.id, type: 'private' } }, data: 'wiz:step_email' },
+    });
+    await router.handleUpdate({
+      update_id: 6,
+      message: { message_id: 2, from: user, chat: { id: user.id, type: 'private' }, text: 'anna@example.com' },
+    });
+    await router.handleUpdate({
+      update_id: 7,
+      callback_query: { id: 'c7', from: user, message: { message_id: 3, chat: { id: user.id, type: 'private' } }, data: 'wiz:confirm' },
+    });
+  };
+
+  await runWizardConfirm();
+  const zohoIdx = events.indexOf('zoho.upsertOrder');
+  const topicIdx = events.indexOf('createForumTopic');
+  assert.ok(zohoIdx >= 0 && topicIdx >= 0 && zohoIdx < topicIdx, `expected zoho before topic, got ${JSON.stringify(events)}`);
+  const firstSync = events.find((e) => e && typeof e === 'object' && e.op === 'syncOrderCard');
+  assert.ok(firstSync);
+  assert.match(firstSync.zohoRecordId || '', /^zoho_TG-/);
+  assert.match(firstSync.zohoContactId || '', /^zc_TG-/);
+
+  const topicCardMsg = telegram.sentMessages.find((m) => m.chat?.id === config.managerGroupId);
+  assert.equal(
+    topicCardMsg?.replyMarkup?.inline_keyboard?.flat().some((b) => String(b.url || '').includes('crm.zoho.eu')),
+    true
+  );
+
+  // Even when Zoho fails, order creation and topic sync still succeed cleanly
+  shouldFailZoho = true;
+  events.length = 0;
+  await runWizardConfirm();
+  assert.equal(events.includes('createForumTopic'), true);
+  assert.equal(events.some((e) => e && typeof e === 'object' && e.op === 'syncOrderCard'), true);
+});

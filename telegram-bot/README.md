@@ -171,6 +171,7 @@ Health-эндпоинты для Coolify:
 - **Параллельная витрина `site-v2`:** резервная витрина `docume-site-v2` (`https://docu-v2.mk-group.duckdns.org`) **поставлена на паузу 23.12.2026** (конфигурация и данные сохранены на VPS для быстрого повторного запуска). Основной сайт проекта — `https://do-cu.me/`. Подробнее — в [site-v2/README.md](../site-v2/README.md).
 - **Готовые публичные URL:**
   - Healthcheck: `https://docu.mk-group.duckdns.org/api/health/live` и `/api/health/ready`
+  - Telegram Webhook (`TELEGRAM_MODE=webhook`, `TELEGRAM_WEBHOOK_SECRET`, обновлено 26.12.2026): `https://docu.mk-group.duckdns.org/api/v1/webhooks/telegram`
   - Mini App загрузки документов: `https://docu.mk-group.duckdns.org/webapp/upload`
   - Вебхуки сайта (`X-Webhook-Timestamp` в секундах, окно `±300` с + `X-Webhook-Signature = HMAC_SHA256(secret, "{timestamp}.{rawBody}")` hex или `sha256=<hex>`):
     - `https://docu.mk-group.duckdns.org/api/v1/webhooks/order-created`
@@ -198,7 +199,8 @@ COPYFILE_DISABLE=1 tar -C telegram-bot --exclude='._*' --exclude='.DS_Store' -cf
   - `GET /api/v1/atlas/orders/:orderId`
   - `POST /api/v1/atlas/orders/:orderId/reply`
   - `POST /api/v1/atlas/orders/:orderId/action` (`mgr_pay`, `mgr_accept`, `mgr_more_docs`, `mgr_complete`, `mgr_cancel`)
-  - `POST /api/v1/atlas/orders/:orderId/deliver` (до 20 МБ binary / 32 МБ JSON base64)
+  - `POST /api/v1/atlas/orders/:orderId/send-file` (промежуточный файл без закрытия заказа, до 20 МБ binary)
+  - `POST /api/v1/atlas/orders/:orderId/deliver` (один или несколько файлов + подпись, ≤ 20 МБ на файл / ≤ 25 МБ суммарно / 32 МБ JSON base64)
   - `GET /api/v1/atlas/file?orderId=...&fileId=...&storagePath=...`
   - `POST /api/v1/atlas/backfill` (разовый запуск также выполняется через 10 с после старта; прикрепляет файлы из `order.documents` и телефон из `customer.phone` / доставки Новой Почты)
-- **Zoho CRM:** `order-service.setZohoRecordId(orderId, zohoRecordId, zohoContactId)` сохраняет и `Contact ID`, чтобы Atlas напрямую подтягивал карточку клиента и историю сделок без дублей.
+- **Zoho CRM:** `order-service.setZohoRecordId(orderId, zohoRecordId, zohoContactId)` сохраняет и `Contact ID`, чтобы Atlas напрямую подтягивал карточку клиента и историю сделок без дублей. В мастере `/new` (`order-wizard.mjs`) `zoho.upsertOrder` выполняется **до** создания топика и синка в Atlas.

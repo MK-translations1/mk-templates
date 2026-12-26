@@ -1,6 +1,17 @@
 import { formatManagerCard, formatTopicTitle } from './messages.mjs';
 import { managerTopicKeyboard } from './keyboards.mjs';
 
+function stripHtmlTags(text) {
+  return String(text || '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .trim();
+}
+
 /**
  * Bridges private client conversations with dedicated Forum Topics
  * inside the manager supergroup.
@@ -64,7 +75,11 @@ export class TopicBridge {
       }
     }
     if (!skipAtlasSync && this.atlasBridge?.isConfigured?.()) {
-      await this.atlasBridge.syncOrderCard(order, { eventType: 'status_updated' });
+      const cleanNote = noteText ? stripHtmlTags(noteText) : '';
+      await this.atlasBridge.syncOrderCard(order, {
+        eventType: 'status_updated',
+        ...(cleanNote ? { text: cleanNote } : {}),
+      });
     }
   }
 
