@@ -115,6 +115,26 @@ test('site-v2 handles real WayForPay Purchase checkout, callback verification, i
     });
     assert.equal(badCb.status, 401);
 
+    // Signed callback with wrong amount or currency must be rejected (400)
+    const underpaidCb = {
+      merchantAccount: 'test_merchant_ua',
+      orderReference: `${orderId}__1798032717`,
+      amount: 1,
+      currency: 'UAH',
+      authCode: '123456',
+      cardPan: '41****8217',
+      transactionStatus: 'Approved',
+      reasonCode: '1100',
+    };
+    underpaidCb.merchantSignature = signCallback(WFP_SECRET, underpaidCb);
+    const badAmtRes = await fetch(`${baseUrl}/api/v1/webhooks/wayforpay`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(underpaidCb),
+    });
+    assert.equal(badAmtRes.status, 400);
+    assert.equal(webhooks.length, 1);
+
     // Valid callback marks paid and fires order-paid webhook once
     const cb = {
       merchantAccount: 'test_merchant_ua',

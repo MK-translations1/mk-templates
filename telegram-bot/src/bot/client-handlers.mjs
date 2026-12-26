@@ -100,6 +100,25 @@ export class ClientHandlers {
     };
   }
 
+  _isAcceptingOrderDocuments(status) {
+    return status === ORDER_STATUS.PAID || status === ORDER_STATUS.AWAITING_DOCS;
+  }
+
+  async _safeBindOrder(chatId, orderId, user) {
+    try {
+      return await this.orderService.bindTelegramUser(orderId, user);
+    } catch (err) {
+      if (err?.code === 'ORDER_OWNED_BY_ANOTHER_USER') {
+        await this.telegram.sendMessage(
+          chatId,
+          `Це замовлення вже прив’язане до іншого Telegram-акаунту. Якщо це ваше замовлення — зверніться на ${this.config.supportEmail || 'support@do-cu.me'}.`
+        );
+        return null;
+      }
+      throw err;
+    }
+  }
+
   async _sendOrUpdateChecklist(chatId, userId, order, preferEdit = false) {
     const orders = await this.orderService.listUserOrders(userId);
     const text = formatAskDocsMessage(order, { webappBaseUrl: this.config.webappBaseUrl });
@@ -162,12 +181,20 @@ export class ClientHandlers {
 
     if (data.startsWith('docs_done:')) {
       const orderId = data.slice('docs_done:'.length);
+      const order = await this.orderService.getOrderById(orderId);
+      if (!order) return;
+      if (!this._isAcceptingOrderDocuments(order.status)) {
+        await this.telegram.sendMessage(chatId, 'Документи за цим замовленням вже надіслано в роботу або замовлення завершено.');
+        return;
+      }
       await this._handleDocsDoneClick(chatId, orderId);
       return;
     }
     if (data.startsWith('slot:')) {
       const parts = data.split(':');
       const orderId = parts[1];
+      const existing = await this.orderService.getOrderById(orderId);
+      if (!existing || !this._isAcceptingOrderDocuments(existing.status)) return;
       const slotIdx = Number.parseInt(parts[2] || '0', 10);
       const updated = await this.orderService.setActiveDocSlot(orderId, slotIdx);
       await this._sendOrUpdateChecklist(chatId, userId, updated, true);
@@ -175,12 +202,19 @@ export class ClientHandlers {
     }
     if (data.startsWith('undo_doc:')) {
       const orderId = data.slice('undo_doc:'.length);
+      const existing = await this.orderService.getOrderById(orderId);
+      if (!existing || !this._isAcceptingOrderDocuments(existing.status)) {
+        await this.telegram.sendMessage(chatId, 'Неможливо видалити файл після передачі замовлення в роботу.');
+        return;
+      }
       const { order: updated } = await this.orderService.removeLastDocument(orderId);
       await this._sendOrUpdateChecklist(chatId, userId, updated, true);
       return;
     }
     if (data.startsWith('add_comment:')) {
       const orderId = data.slice('add_comment:'.length);
+      const existing = await this.orderService.getOrderById(orderId);
+      if (!existing || !this._isAcceptingOrderDocuments(existing.status)) return;
       await this.orderService.setPendingInput(orderId, 'comment');
       await this.telegram.sendMessage(
         chatId,
@@ -190,12 +224,16 @@ export class ClientHandlers {
     }
     if (data.startsWith('delivery_pickup:')) {
       const orderId = data.slice('delivery_pickup:'.length);
+      const existing = await this.orderService.getOrderById(orderId);
+      if (!existing || !this._isAcceptingOrderDocuments(existing.status)) return;
       const order = await this.orderService.setDeliveryInfo(orderId, 'Самовивіз із офісу бюро');
       await this._finalizeDocsSubmission(chatId, order);
       return;
     }
     if (data.startsWith('delivery_later:')) {
       const orderId = data.slice('delivery_later:'.length);
+      const existing = await this.orderService.getOrderById(orderId);
+      if (!existing || !this._isAcceptingOrderDocuments(existing.status)) return;
       const order = await this.orderService.setDeliveryInfo(orderId, 'Узгодити доставку з менеджером');
       await this._finalizeDocsSubmission(chatId, order);
       return;
@@ -249,7 +287,8 @@ export class ClientHandlers {
       const res = await this.orderService.resolveOrderForPaidEntry(token);
       if (!res.allowed) {
         if (res.order) {
-          const bound = await this.orderService.bindTelegramUser(res.order.orderId, user);
+          const bound = await this._safeBindOrder(chatId, res.order.orderId, user);
+          if (!bound) return;
           await this.telegram.sendMessage(chatId, formatUnpaidPrompt(bound), {
             replyMarkup: unpaidPaymentKeyboard(bound),
           });
@@ -263,7 +302,8 @@ export class ClientHandlers {
         return;
       }
 
-      const bound = await this.orderService.bindTelegramUser(res.order.orderId, user);
+      const bound = await this._safeBindOrder(chatId, res.order.orderId, user);
+      if (!bound) return;
       await this._showOrderEntryState(chatId, user, bound);
       return;
     }
@@ -279,7 +319,8 @@ export class ClientHandlers {
         );
         return;
       }
-      const bound = await this.orderService.bindTelegramUser(res.order.orderId, user);
+      const bound = await this._safeBindOrder(chatId, res.order.orderId, user);
+      if (!bound) return;
       if (bound.status === ORDER_STATUS.AWAITING_PAYMENT) {
         const consulted = await this.orderService.transitionStatus(bound.orderId, ORDER_STATUS.MANAGER_CONSULT);
         await this.topicBridge.ensureOrderTopic(consulted);
@@ -386,8 +427,10 @@ export class ClientHandlers {
         return;
       }
       this.awaitingEmailByUser.delete(Number(user.id));
-      const latest = matches[matches.length - 1];
-      const bound = await this.orderService.bindTelegramUser(latest.orderId, user);
+      const eligible = matches.filter((o) => !o.telegramUser?.id || Number(o.telegramUser.id) === Number(user.id));
+      const candidate = eligible.length > 0 ? eligible[eligible.length - 1] : matches[matches.length - 1];
+      const bound = await this._safeBindOrder(chatId, candidate.orderId, user);
+      if (!bound) return;
       await this._showOrderEntryState(chatId, user, bound);
       return;
     }
@@ -433,6 +476,12 @@ export class ClientHandlers {
     const maxBytes = Number(this.config.maxTelegramFileBytes || 20 * 1024 * 1024);
     if (attachment.fileSize && attachment.fileSize > maxBytes) {
       await this.telegram.sendMessage(chatId, formatFileTooBigMessage(this.config.supportEmail || 'support@do-cu.me'));
+      return;
+    }
+
+    // For already submitted / in-progress / completed orders, forward follow-up files to manager without mutating the paid checklist
+    if (!this._isAcceptingOrderDocuments(order.status)) {
+      await this.topicBridge.relayClientToManager(order, message);
       return;
     }
 

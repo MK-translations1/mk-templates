@@ -1,4 +1,4 @@
-import { ORDER_STATUS } from '../domain/order-states.mjs';
+import { ORDER_STATUS, canTransition } from '../domain/order-states.mjs';
 import { completedKeyboard, managerTopicKeyboard, unpaidPaymentKeyboard } from './keyboards.mjs';
 
 /**
@@ -271,6 +271,12 @@ export class ManagerHandlers {
           ? [{ buffer, fileName, mimeType }]
           : [];
     if (fileList.length === 0) throw new Error('buffer and fileName are required');
+    if (!order.telegramUser?.id) {
+      throw Object.assign(new Error('client_not_in_bot'), { code: 'client_not_in_bot', statusCode: 409 });
+    }
+    if (order.status === ORDER_STATUS.COMPLETED || !canTransition(order.status, ORDER_STATUS.COMPLETED)) {
+      throw Object.assign(new Error(`invalid_order_status: ${order.status}`), { code: 'invalid_order_status', statusCode: 409 });
+    }
 
     const sentFiles = [];
     for (let i = 0; i < fileList.length; i += 1) {
@@ -333,14 +339,34 @@ export class ManagerHandlers {
   }
 
   async _deliverCompletedTranslation(order, message) {
-    if (order.telegramUser?.id) {
-      await this.telegram.copyMessage(order.telegramUser.id, message.chat.id, message.message_id);
-      await this.telegram.sendMessage(
-        order.telegramUser.id,
-        `Готовий переклад за замовленням <b>#${order.orderId}</b> надіслано вище! Дякуємо, що обрали Do-cu.me.`,
-        { replyMarkup: completedKeyboard(this.config.siteBaseUrl, order.orderId) }
-      );
+    if (!order.telegramUser?.id) {
+      await this.orderService.setPendingInput(order.orderId, null);
+      if (this.config.managerGroupId && order.topicId) {
+        await this.telegram.sendMessage(
+          this.config.managerGroupId,
+          '⚠️ Неможливо надіслати готовий переклад: клієнт ще не зайшов у бот.',
+          { messageThreadId: order.topicId }
+        );
+      }
+      return;
     }
+    if (order.status === ORDER_STATUS.COMPLETED || !canTransition(order.status, ORDER_STATUS.COMPLETED)) {
+      await this.orderService.setPendingInput(order.orderId, null);
+      if (this.config.managerGroupId && order.topicId) {
+        await this.telegram.sendMessage(
+          this.config.managerGroupId,
+          `⚠️ Неможливо видати переклад у поточному статусі замовлення (${order.status}).`,
+          { messageThreadId: order.topicId }
+        );
+      }
+      return;
+    }
+    await this.telegram.copyMessage(order.telegramUser.id, message.chat.id, message.message_id);
+    await this.telegram.sendMessage(
+      order.telegramUser.id,
+      `Готовий переклад за замовленням <b>#${order.orderId}</b> надіслано вище! Дякуємо, що обрали Do-cu.me.`,
+      { replyMarkup: completedKeyboard(this.config.siteBaseUrl, order.orderId) }
+    );
     await this.orderService.setPendingInput(order.orderId, null);
     let completed = await this.orderService.transitionStatus(order.orderId, ORDER_STATUS.COMPLETED);
     completed = await this._safeZohoUpsert(completed);

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { buildOrderMeta, extractClientName } from '../integrations/atlas-bridge.mjs';
+import { ORDER_STATUS, canTransition } from '../domain/order-states.mjs';
 
 const MAX_DELIVER_JSON_BYTES = 32 * 1024 * 1024; // 32 MB JSON (~24 MB binary base64)
 const MAX_TOTAL_DELIVER_BYTES = 25 * 1024 * 1024;
@@ -224,6 +225,12 @@ export class AtlasApiHandler {
   async _handleDeliver(orderId, body) {
     const order = await this.orderService.getOrderById(orderId);
     if (!order) return { statusCode: 404, json: { ok: false, error: 'Order not found' } };
+    if (!order.telegramUser?.id) {
+      return { statusCode: 409, json: { ok: false, error: 'client_not_in_bot' } };
+    }
+    if (order.status === ORDER_STATUS.COMPLETED || !canTransition(order.status, ORDER_STATUS.COMPLETED)) {
+      return { statusCode: 409, json: { ok: false, error: 'invalid_order_status', status: order.status } };
+    }
 
     const maxBytes = Number(this.config.maxTelegramFileBytes || 20 * 1024 * 1024);
     if (Array.isArray(body.files) && body.files.length > 0) {

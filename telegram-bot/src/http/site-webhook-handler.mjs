@@ -39,26 +39,37 @@ export class SiteWebhookHandler {
     return { ok: true, duplicate: res.duplicate, orderId: res.order?.orderId };
   }
 
+  async _safeZohoUpsert(order) {
+    if (!this.zoho || !order) return order;
+    try {
+      const zohoRes = await this.zoho.upsertOrder(order);
+      if (zohoRes?.recordId && (zohoRes.recordId !== order.zohoRecordId || (zohoRes.contactId && !order.zohoContactId))) {
+        return await this.orderService.setZohoRecordId(order.orderId, zohoRes.recordId, zohoRes.contactId || null);
+      }
+      return order;
+    } catch (err) {
+      console.warn(`[webhook][zoho] upsertOrder failed for ${order?.orderId}:`, err?.message || err);
+      return order;
+    }
+  }
+
   async _onOrderPaid(payload) {
-    const res = await this.orderService.handleOrderPaid(payload);
+    const res = await this.orderService.handleOrderPaid(payload, { deferMarkProcessed: true });
     if (res.duplicate) {
       return { ok: true, duplicate: true, orderId: res.order?.orderId };
     }
 
     let order = res.order;
+    const hadTopicBefore = Boolean(order.topicId);
 
-    // 1. Sync deal into Zoho CRM immediately (upsert by orderId prevents duplicates)
-    if (this.zoho) {
-      const zohoRes = await this.zoho.upsertOrder(order);
-      if (zohoRes?.recordId && (zohoRes.recordId !== order.zohoRecordId || (zohoRes.contactId && !order.zohoContactId))) {
-        order = await this.orderService.setZohoRecordId(order.orderId, zohoRes.recordId, zohoRes.contactId || null);
-      }
-    }
+    // 1. Sync deal into Zoho CRM (isolated so temporary Zoho outage never blocks payment processing)
+    order = await this._safeZohoUpsert(order);
 
     // 2. Always ensure manager topic exists even if client hasn't opened the bot yet (stale guard)
     if (this.topicBridge) {
       await this.topicBridge.ensureOrderTopic(order, { forceRefresh: true });
-      if (res.newlyPaid) {
+      order = (await this.orderService.getOrderById(order.orderId)) || order;
+      if (res.newlyPaid || !hadTopicBefore) {
         await this.topicBridge.updateTopicStatus(
           order,
           order.telegramUser?.id
@@ -69,52 +80,77 @@ export class SiteWebhookHandler {
     }
 
     // 3. If client was already chatting in the manager branch, automatically switch them to doc upload
-    if (res.newlyPaid && order.telegramUser?.id && this.telegram?.isConfigured?.() !== false) {
-      const updated = await this.orderService.transitionStatus(order.orderId, ORDER_STATUS.AWAITING_DOCS);
+    if (
+      (res.newlyPaid || order.status === ORDER_STATUS.PAID) &&
+      order.telegramUser?.id &&
+      this.telegram?.isConfigured?.() !== false
+    ) {
+      const updated =
+        order.status === ORDER_STATUS.PAID
+          ? await this.orderService.transitionStatus(order.orderId, ORDER_STATUS.AWAITING_DOCS)
+          : order;
       const userOrders = await this.orderService.listUserOrders(updated.telegramUser.id);
-      await this.telegram.sendMessage(
-        updated.telegramUser.id,
-        formatAskDocsMessage(updated, { webappBaseUrl: this.config.webappBaseUrl }),
-        {
-          replyMarkup: awaitingDocsKeyboard(updated, userOrders.length, {
-            webappBaseUrl: this.config.webappBaseUrl,
-          }),
-        }
-      );
+      try {
+        await this.telegram.sendMessage(
+          updated.telegramUser.id,
+          formatAskDocsMessage(updated, { webappBaseUrl: this.config.webappBaseUrl }),
+          {
+            replyMarkup: awaitingDocsKeyboard(updated, userOrders.length, {
+              webappBaseUrl: this.config.webappBaseUrl,
+            }),
+          }
+        );
+      } catch (err) {
+        console.warn(`[webhook][telegram] askDocs failed for ${updated.orderId}:`, err?.message || err);
+      }
       await this.topicBridge?.updateTopicStatus(updated);
       order = updated;
+    }
+
+    if (payload.event_id) {
+      await this.orderService.markEventProcessed(payload.event_id);
     }
 
     return { ok: true, duplicate: false, orderId: order.orderId, status: order.status };
   }
 
   async _onOrderUpdated(payload) {
-    const res = await this.orderService.handleOrderUpdated(payload);
+    const res = await this.orderService.handleOrderUpdated(payload, { deferMarkProcessed: true });
     if (!res.duplicate && res.order) {
       if (this.zoho && res.order.zohoRecordId) {
-        await this.zoho.upsertOrder(res.order);
+        await this._safeZohoUpsert(res.order);
       }
       if (res.order.topicId && this.topicBridge) {
         await this.topicBridge.updateTopicStatus(res.order, `🔄 <b>Замовлення оновлено із сайту:</b>\n\n${formatManagerCard(res.order)}`);
+      }
+      if (payload.event_id) {
+        await this.orderService.markEventProcessed(payload.event_id);
       }
     }
     return { ok: true, duplicate: res.duplicate, orderId: res.order?.orderId };
   }
 
   async _onOrderCancelled(payload) {
-    const res = await this.orderService.handleOrderCancelled(payload);
+    const res = await this.orderService.handleOrderCancelled(payload, { deferMarkProcessed: true });
     if (!res.duplicate && res.order) {
       if (this.zoho && res.order.zohoRecordId) {
-        await this.zoho.upsertOrder(res.order);
+        await this._safeZohoUpsert(res.order);
       }
       if (this.topicBridge) {
         await this.topicBridge.closeTopic(res.order);
       }
       if (res.order.telegramUser?.id && this.telegram?.isConfigured?.() !== false) {
-        await this.telegram.sendMessage(
-          res.order.telegramUser.id,
-          `Замовлення <b>#${res.order.orderId}</b> скасовано / оформлено повернення. Якщо виникли питання — зверніться на ${this.config.supportEmail || 'support@do-cu.me'}.`
-        );
+        try {
+          await this.telegram.sendMessage(
+            res.order.telegramUser.id,
+            `Замовлення <b>#${res.order.orderId}</b> скасовано / оформлено повернення. Якщо виникли питання — зверніться на ${this.config.supportEmail || 'support@do-cu.me'}.`
+          );
+        } catch (err) {
+          console.warn(`[webhook][telegram] cancel notice failed for ${res.order.orderId}:`, err?.message || err);
+        }
+      }
+      if (payload.event_id) {
+        await this.orderService.markEventProcessed(payload.event_id);
       }
     }
     return { ok: true, duplicate: res.duplicate, orderId: res.order?.orderId || null };

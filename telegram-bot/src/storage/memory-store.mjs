@@ -63,7 +63,10 @@ export class MemoryOrderStore {
   async listStalePaid(cutoffMs) {
     const results = [];
     for (const order of this.ordersById.values()) {
-      if (order.status !== ORDER_STATUS.PAID || order.staleNotifiedAt || !order.paidAt) continue;
+      const isAwaitingClientDocs =
+        order.status === ORDER_STATUS.PAID ||
+        (order.status === ORDER_STATUS.AWAITING_DOCS && (order.documents?.length || 0) === 0);
+      if (!isAwaitingClientDocs || order.staleNotifiedAt || !order.paidAt) continue;
       const paidMs = Date.parse(order.paidAt);
       if (Number.isFinite(paidMs) && paidMs <= cutoffMs) {
         results.push(clone(order));

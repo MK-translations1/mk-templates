@@ -300,7 +300,23 @@ export function createSiteServer({ publicDir, orderService = null, config = {} }
             return;
           }
           if (payload.transactionStatus === 'Approved') {
+            if (payload.merchantAccount && String(payload.merchantAccount) !== String(wayforpay.merchantAccount)) {
+              sendJson(res, 400, { ok: false, error: 'WayForPay merchantAccount mismatch' });
+              return;
+            }
             const orderId = extractOrderIdFromReference(payload.orderReference);
+            const existingOrder = orderService.getOrderById ? await orderService.getOrderById(orderId) : null;
+            if (existingOrder) {
+              const paidAmount = Number(payload.amount);
+              const expectedAmount = Number(existingOrder.amount);
+              const paidCurrency = String(payload.currency || '').trim().toUpperCase();
+              const expectedCurrency = String(existingOrder.currency || 'UAH').trim().toUpperCase();
+              if (!Number.isFinite(paidAmount) || Math.abs(paidAmount - expectedAmount) > 0.01 || (paidCurrency && paidCurrency !== expectedCurrency)) {
+                console.error('[site-v2][wayforpay] amount/currency mismatch', { orderId, paidAmount, expectedAmount, paidCurrency, expectedCurrency });
+                sendJson(res, 400, { ok: false, error: 'WayForPay amount or currency mismatch' });
+                return;
+              }
+            }
             const paidTs = Number(payload.processingDate) || Math.floor(Date.now() / 1000);
             await orderService.confirmWayForPayPayment(orderId, {
               paymentId: `wfp_${payload.authCode || payload.orderReference}`,

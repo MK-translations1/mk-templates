@@ -168,12 +168,25 @@ export function createHttpServer({ config, store, siteWebhookHandler, botRouter,
             return;
           }
           if (payload.transactionStatus === 'Approved') {
+            if (payload.merchantAccount && String(payload.merchantAccount) !== String(config.wayforpay.merchantAccount)) {
+              sendJson(res, 400, { ok: false, error: 'WayForPay merchantAccount mismatch' });
+              return;
+            }
             const orderId = extractOrderIdFromReference(payload.orderReference);
             const order =
               (siteWebhookHandler?.orderService?.getOrderById &&
                 (await siteWebhookHandler.orderService.getOrderById(orderId))) ||
               (store?.getById ? await store.getById(orderId) : null);
             if (order) {
+              const paidAmount = Number(payload.amount);
+              const expectedAmount = Number(order.amount);
+              const paidCurrency = String(payload.currency || '').trim().toUpperCase();
+              const expectedCurrency = String(order.currency || 'UAH').trim().toUpperCase();
+              if (!Number.isFinite(paidAmount) || Math.abs(paidAmount - expectedAmount) > 0.01 || (paidCurrency && paidCurrency !== expectedCurrency)) {
+                console.error('[wayforpay] amount/currency mismatch', { orderId, paidAmount, expectedAmount, paidCurrency, expectedCurrency });
+                sendJson(res, 400, { ok: false, error: 'WayForPay amount or currency mismatch' });
+                return;
+              }
               const paidTs = Number(payload.processingDate) || Math.floor(Date.now() / 1000);
               await siteWebhookHandler.handleEvent('order-paid', {
                 event: 'order.paid',
@@ -183,8 +196,8 @@ export function createHttpServer({ config, store, siteWebhookHandler, botRouter,
                 status: 'paid',
                 payment_id: `wfp_${payload.authCode || payload.orderReference}`,
                 paid_at: new Date(paidTs * 1000).toISOString(),
-                amount: order.amount,
-                currency: order.currency,
+                amount: paidAmount,
+                currency: paidCurrency || expectedCurrency,
               });
             }
           }

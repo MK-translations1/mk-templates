@@ -14,19 +14,32 @@ export class StaleOrderMonitor {
   }
 
   async checkOnce(nowMs = Date.now()) {
-    const cutoffMs = nowMs - this.stalePaidMinutes * 60 * 1000;
-    const staleOrders = await this.store.listStalePaid(cutoffMs);
-    for (const order of staleOrders) {
-      if (this.topicBridge) {
-        await this.topicBridge.ensureOrderTopic(order);
-        await this.topicBridge.updateTopicStatus(
-          order,
-          `⏰ <b>Замовлення #${order.orderId} оплачено понад ${this.stalePaidMinutes} хв тому</b>, але клієнт ще не надіслав документи в бот.\nEmail клієнта: ${order.customer?.email || '—'}`
-        );
+    if (this._running) return 0;
+    this._running = true;
+    try {
+      const cutoffMs = nowMs - this.stalePaidMinutes * 60 * 1000;
+      const staleOrders = await this.store.listStalePaid(cutoffMs);
+      let notified = 0;
+      for (const order of staleOrders) {
+        try {
+          if (this.topicBridge) {
+            await this.topicBridge.ensureOrderTopic(order);
+            const freshOrder = (await this.orderService.getOrderById(order.orderId)) || order;
+            await this.topicBridge.updateTopicStatus(
+              freshOrder,
+              `⏰ <b>Замовлення #${freshOrder.orderId} оплачено понад ${this.stalePaidMinutes} хв тому</b>, але клієнт ще не надіслав документи в бот.\nEmail клієнта: ${freshOrder.customer?.email || '—'}`
+            );
+          }
+          await this.orderService.markStaleNotified(order.orderId);
+          notified += 1;
+        } catch (err) {
+          console.warn(`[stale-monitor] failed for ${order.orderId}:`, err?.message || err);
+        }
       }
-      await this.orderService.markStaleNotified(order.orderId);
+      return notified;
+    } finally {
+      this._running = false;
     }
-    return staleOrders.length;
   }
 
   start() {

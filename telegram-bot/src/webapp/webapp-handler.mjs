@@ -213,6 +213,10 @@ export class WebAppHandler {
       const body = await readJsonStream(req);
       const order = await this._authorizeOrder(body.token || '', user);
 
+      if (order.status !== ORDER_STATUS.PAID && order.status !== ORDER_STATUS.AWAITING_DOCS) {
+        throw Object.assign(new Error('Документи за цим замовленням вже надіслано в роботу'), { statusCode: 409 });
+      }
+
       if (!order.documents || order.documents.length === 0) {
         throw Object.assign(new Error('Додайте хоча б один файл перед відправкою'), { statusCode: 400 });
       }
