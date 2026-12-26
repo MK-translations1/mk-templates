@@ -537,3 +537,135 @@ test('Manager clicking mgr_accept from PAID updates dryrun ID to real Zoho ID, s
   assert.equal(zohoCalls.length, zohoCallsBefore);
   assert.match(telegram.callbackAnswers.at(-1).text, /вже прийнято/i);
 });
+
+test('MANAGER_CONSULT allows client photo/document relay (<=20MB) to topic & Atlas without paid checklist, while AWAITING_PAYMENT still requires payment', async () => {
+  const { telegram, orderService, topicBridge, router } = createHarness();
+  const atlasCalls = [];
+  topicBridge.atlasBridge = {
+    isConfigured: () => true,
+    async syncOrderCard(order, opts = {}) {
+      atlasCalls.push({ op: 'card', orderId: order.orderId, status: order.status, ...opts });
+    },
+    async syncClientMessage(order, message) {
+      atlasCalls.push({ op: 'client_msg', orderId: order.orderId, messageId: message.message_id });
+    },
+    async syncManagerMessage() {},
+  };
+
+  // 1. Direct consultation (/start direct -> MANAGER_CONSULT)
+  const directUser = { id: 901, username: 'consult_client', first_name: 'Ігор' };
+  await router.handleUpdate({
+    update_id: 100,
+    message: {
+      message_id: 1,
+      from: directUser,
+      chat: { id: 901, type: 'private' },
+      text: '/start direct',
+    },
+  });
+
+  const directOrder = await orderService.getActiveOrder(901);
+  assert.equal(directOrder.status, ORDER_STATUS.MANAGER_CONSULT);
+  const sentBefore = telegram.sentMessages.length;
+
+  // Send photo in MANAGER_CONSULT -> relayed to topic + Atlas, no unpaid prompt, no paid checklist
+  await router.handleUpdate({
+    update_id: 101,
+    message: {
+      message_id: 2,
+      from: directUser,
+      chat: { id: 901, type: 'private' },
+      photo: [{ file_id: 'ph_small', file_unique_id: 'u_ph_s', file_size: 12000 }],
+    },
+  });
+
+  // Send PDF document (<=20MB) in MANAGER_CONSULT -> relayed to topic + Atlas
+  await router.handleUpdate({
+    update_id: 102,
+    message: {
+      message_id: 3,
+      from: directUser,
+      chat: { id: 901, type: 'private' },
+      document: { file_id: 'doc_ok', file_unique_id: 'u_doc_ok', file_name: 'passport.pdf', file_size: 500_000 },
+    },
+  });
+
+  assert.equal(telegram.copiedMessages.length, 2);
+  assert.equal(telegram.copiedMessages[0].messageId, 2);
+  assert.equal(telegram.copiedMessages[1].messageId, 3);
+  assert.equal(atlasCalls.filter((c) => c.op === 'client_msg').length, 2);
+  assert.equal(telegram.sentMessages.length, sentBefore);
+  assert.equal((await orderService.getOrderById(directOrder.orderId)).documents.length, 0);
+
+  // 2. Oversized document (>20MB) in MANAGER_CONSULT -> rejected with 20 MB message, NOT relayed
+  await router.handleUpdate({
+    update_id: 103,
+    message: {
+      message_id: 4,
+      from: directUser,
+      chat: { id: 901, type: 'private' },
+      document: { file_id: 'doc_big', file_unique_id: 'u_doc_big', file_name: 'huge.pdf', file_size: 25 * 1024 * 1024 },
+    },
+  });
+  assert.equal(telegram.copiedMessages.length, 2);
+  assert.match(telegram.sentMessages.at(-1).text, /20 МБ/);
+
+  // 3. Unpaid order in AWAITING_PAYMENT (client did NOT click manager consultation) -> still blocked with payment button
+  const unpaidUser = { id: 902, username: 'unpaid_client', first_name: 'Марія' };
+  await orderService.handleOrderCreated(
+    sampleOrderPayload({
+      event_id: 'evt_unpaid_902',
+      order_id: 'TG-9020',
+      order_token: 'tok_unpaid_9020',
+      status: 'awaiting_payment',
+    })
+  );
+  await orderService.bindTelegramUser('TG-9020', unpaidUser);
+  const copiedBeforeUnpaid = telegram.copiedMessages.length;
+
+  await router.handleUpdate({
+    update_id: 104,
+    message: {
+      message_id: 10,
+      from: unpaidUser,
+      chat: { id: 902, type: 'private' },
+      photo: [{ file_id: 'ph_unpaid', file_unique_id: 'u_ph_unpaid', file_size: 10000 }],
+    },
+  });
+  assert.equal(telegram.copiedMessages.length, copiedBeforeUnpaid);
+  assert.match(telegram.sentMessages.at(-1).text, /не підтверджено/i);
+  assert.equal(
+    telegram.sentMessages.at(-1).replyMarkup?.inline_keyboard?.flat().some((b) => /Оплатити замовлення/i.test(b.text)),
+    true
+  );
+
+  // 4. Client clicks ask_mgr:TG-9020 -> transitions to MANAGER_CONSULT, updates topic, subsequent photo relays cleanly
+  await router.handleUpdate({
+    update_id: 105,
+    callback_query: {
+      id: 'cb_ask_mgr_9020',
+      from: unpaidUser,
+      message: { message_id: 11, chat: { id: 902, type: 'private' } },
+      data: 'ask_mgr:TG-9020',
+    },
+  });
+  const afterAsk = await orderService.getOrderById('TG-9020');
+  assert.equal(afterAsk.status, ORDER_STATUS.MANAGER_CONSULT);
+  assert.equal(atlasCalls.some((c) => c.op === 'card' && c.orderId === 'TG-9020' && c.status === ORDER_STATUS.MANAGER_CONSULT), true);
+  const sentAfterAsk = telegram.sentMessages.length;
+
+  await router.handleUpdate({
+    update_id: 106,
+    message: {
+      message_id: 12,
+      from: unpaidUser,
+      chat: { id: 902, type: 'private' },
+      photo: [{ file_id: 'ph_consult_9020', file_unique_id: 'u_ph_c_9020', file_size: 15000 }],
+    },
+  });
+  assert.equal(telegram.copiedMessages.length, copiedBeforeUnpaid + 1);
+  assert.equal(telegram.copiedMessages.at(-1).messageId, 12);
+  assert.equal(atlasCalls.some((c) => c.op === 'client_msg' && c.orderId === 'TG-9020' && c.messageId === 12), true);
+  assert.equal(telegram.sentMessages.length, sentAfterAsk);
+  assert.equal((await orderService.getOrderById('TG-9020')).documents.length, 0);
+});

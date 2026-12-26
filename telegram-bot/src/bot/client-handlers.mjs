@@ -202,12 +202,18 @@ export class ClientHandlers {
     }
     if (data.startsWith('ask_mgr:')) {
       const orderId = data.slice('ask_mgr:'.length);
-      const order = await this.orderService.getOrderById(orderId);
+      let order = await this.orderService.getOrderById(orderId);
       if (order) {
-        await this.topicBridge.ensureOrderTopic(order);
+        if (order.status === ORDER_STATUS.AWAITING_PAYMENT) {
+          order = await this.orderService.transitionStatus(order.orderId, ORDER_STATUS.MANAGER_CONSULT);
+          await this.topicBridge.ensureOrderTopic(order, { forceRefresh: true });
+        } else {
+          await this.topicBridge.ensureOrderTopic(order);
+        }
+        await this.orderService.setActiveOrder(userId, order.orderId);
         await this.telegram.sendMessage(
           chatId,
-          `Напишіть ваше запитання щодо замовлення <b>#${order.orderId}</b> прямо сюди — ми передамо його менеджеру.`
+          `Напишіть ваше запитання або надішліть файл щодо замовлення <b>#${order.orderId}</b> прямо сюди — ми передамо його менеджеру.`
         );
       }
       return;
@@ -404,6 +410,16 @@ export class ClientHandlers {
         chatId,
         'Спочатку вкажіть Email вашого замовлення або перейдіть у бот за посиланням після оплати на сайті.'
       );
+      return;
+    }
+
+    if (order.status === ORDER_STATUS.MANAGER_CONSULT) {
+      const maxBytes = Number(this.config.maxTelegramFileBytes || 20 * 1024 * 1024);
+      if (attachment.fileSize && attachment.fileSize > maxBytes) {
+        await this.telegram.sendMessage(chatId, formatFileTooBigMessage(this.config.supportEmail || 'support@do-cu.me'));
+        return;
+      }
+      await this.topicBridge.relayClientToManager(order, message);
       return;
     }
 
