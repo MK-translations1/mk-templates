@@ -84,6 +84,11 @@ test('extractClientIdentity parses Nova Poshta delivery name and phone when pres
   assert.equal(deal.Stage, 'Лід в роботі');
   assert.deepEqual(deal.Contact_Name, { id: 'contact_999' });
   assert.equal(deal.Currency, 'UAH');
+  assert.equal(deal.Expected_Amount, 1450);
+  assert.equal(deal.field87, 'D-4821');
+  assert.equal('Amount' in deal, false);
+  assert.equal('field91' in deal, false);
+  assert.equal('Order_Number' in deal, false);
   assert.equal(deal.Product_Type, 'Переклад');
   assert.equal(deal.Service_Subtype, 'Нотаріальне засвідчення');
   assert.equal(contact.field8, 'Бот DOCU');

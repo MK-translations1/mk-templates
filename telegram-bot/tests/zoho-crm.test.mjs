@@ -227,8 +227,10 @@ test('ZohoCrmClient maps payment status into Order_Info, field80, field87, and T
   assert.match(paid.dealPayload.Order_Info, /Статус у боті: Документи отримано/);
   assert.equal(paid.dealPayload.field80, 'Оплачено онлайн (WayForPay: wfp_987654)');
   assert.equal(paid.dealPayload.field87, 'DC-1042');
-  assert.equal(paid.dealPayload.field91, 1250);
-  assert.equal(paid.dealPayload.Order_Number, 'DC-1042');
+  assert.equal(paid.dealPayload.Expected_Amount, 1250);
+  assert.equal('Amount' in paid.dealPayload, false);
+  assert.equal('field91' in paid.dealPayload, false);
+  assert.equal('Order_Number' in paid.dealPayload, false);
   assert.deepEqual(paid.dealPayload.Tag, [{ name: 'Оплачено' }]);
 
   const cancelled = await client.upsertOrder(
