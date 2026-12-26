@@ -188,11 +188,18 @@ export function renderUploadPage() {
       let order = null;
       let deliveryMode = 'nova_poshta';
       let isBusy = false;
+      let didPrefill = false;
       const previewUrls = new Map();
 
       const el = (id) => document.getElementById(id);
       const showAlert = (msg, type) => {
-        el('statusBox').innerHTML = msg ? '<div class="alert ' + type + '">' + msg + '</div>' : '';
+        const box = el('statusBox');
+        box.textContent = '';
+        if (!msg) return;
+        const div = document.createElement('div');
+        div.className = 'alert ' + (type || '');
+        div.textContent = String(msg);
+        box.appendChild(div);
       };
 
       const api = async (path, opts) => {
@@ -219,10 +226,31 @@ export function renderUploadPage() {
           el('deliveryHint').textContent = 'У замовленні є: ' + order.deliveryCertificationLabels.join(', ');
         }
 
-        const container = el('itemsContainer');
-        container.innerHTML = '';
+        if (!didPrefill) {
+          didPrefill = true;
+          if (order.translatorComment) {
+            el('translatorComment').value = order.translatorComment;
+          }
+          if (order.delivery && /^Самовивіз/i.test(order.delivery)) {
+            deliveryMode = 'pickup';
+            el('modePickupBtn').classList.add('active');
+            el('modeNpBtn').classList.remove('active');
+            el('npFields').style.display = 'none';
+          } else if (order.delivery && /^Нова Пошта:/i.test(order.delivery)) {
+            const parts = order.delivery.replace(/^Нова Пошта:\s*/i, '').split(',').map((s) => s.trim());
+            if (parts[0]) el('npFullName').value = parts[0];
+            if (parts[1]) el('npPhone').value = parts[1];
+            if (parts.length > 2) el('npBranch').value = parts.slice(2).join(', ');
+          }
+        }
 
-        (order.items || []).forEach((item, idx) => {
+        const container = el('itemsContainer');
+        container.textContent = '';
+        const itemsList = (order.items && order.items.length > 0)
+          ? order.items
+          : [{ title: 'Документ на переклад', notarization: false, bureau_stamp: false }];
+
+        itemsList.forEach((item, idx) => {
           const docsForItem = (order.documents || []).filter((d) => Number(d.itemIndex || 0) === idx);
           const card = document.createElement('div');
           card.className = 'card';
@@ -232,12 +260,25 @@ export function renderUploadPage() {
           if (item.bureau_stamp) flags.push('ПБ');
           const meta = [item.target_lang, flags.join(' + ')].filter(Boolean).join(' · ');
 
-          card.innerHTML =
-            '<div class="card-head">' +
-              '<div><div class="card-title">' + (idx + 1) + '. ' + item.title + '</div>' +
-              (meta ? '<div class="card-meta">' + meta + '</div>' : '') + '</div>' +
-              '<span class="count-pill ' + (docsForItem.length ? 'ok' : '') + '">' + docsForItem.length + ' файл(ів)</span>' +
-            '</div>';
+          const head = document.createElement('div');
+          head.className = 'card-head';
+          const info = document.createElement('div');
+          const titleDiv = document.createElement('div');
+          titleDiv.className = 'card-title';
+          titleDiv.textContent = (idx + 1) + '. ' + (item.title || 'Документ на переклад');
+          info.appendChild(titleDiv);
+          if (meta) {
+            const metaDiv = document.createElement('div');
+            metaDiv.className = 'card-meta';
+            metaDiv.textContent = meta;
+            info.appendChild(metaDiv);
+          }
+          const pill = document.createElement('span');
+          pill.className = 'count-pill ' + (docsForItem.length ? 'ok' : '');
+          pill.textContent = docsForItem.length + ' файл(ів)';
+          head.appendChild(info);
+          head.appendChild(pill);
+          card.appendChild(head);
 
           if (docsForItem.length > 0) {
             const grid = document.createElement('div');

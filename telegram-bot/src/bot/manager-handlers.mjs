@@ -1,5 +1,34 @@
-import { ORDER_STATUS, canTransition } from '../domain/order-states.mjs';
+import { ORDER_STATUS, canTransition, isPaidOrBeyond } from '../domain/order-states.mjs';
 import { completedKeyboard, managerTopicKeyboard, unpaidPaymentKeyboard } from './keyboards.mjs';
+
+const SERVICE_KEYS = [
+  'forum_topic_closed',
+  'forum_topic_created',
+  'forum_topic_edited',
+  'forum_topic_reopened',
+  'pinned_message',
+  'new_chat_members',
+  'left_chat_member',
+];
+
+function isRelayableGroupMessage(message) {
+  if (!message) return false;
+  if (SERVICE_KEYS.some((k) => message[k] !== undefined)) return false;
+  return Boolean(
+    message.text ||
+      message.caption ||
+      message.document ||
+      (Array.isArray(message.photo) && message.photo.length > 0) ||
+      message.voice ||
+      message.audio ||
+      message.video ||
+      message.video_note ||
+      message.sticker ||
+      message.animation ||
+      message.contact ||
+      message.location
+  );
+}
 
 /**
  * Handles manager replies inside Forum Topics and manager inline actions
@@ -43,8 +72,19 @@ export class ManagerHandlers {
     }
   }
 
+  async _safeNotifyClient(chatId, text, opts = {}) {
+    if (!chatId || !this.telegram?.sendMessage) return null;
+    try {
+      return await this.telegram.sendMessage(chatId, text, opts);
+    } catch (err) {
+      console.warn(`[manager][telegram] notify failed for chat ${chatId}:`, err?.message || err);
+      return null;
+    }
+  }
+
   async handleGroupMessage(message) {
     if (!message.message_thread_id || message.from?.is_bot) return;
+    if (!isRelayableGroupMessage(message)) return;
     const order = await this.orderService.getOrderByTopicId(message.message_thread_id);
     if (!order) return;
 
@@ -77,14 +117,29 @@ export class ManagerHandlers {
       return;
     }
 
-    if (action === 'mgr_accept' && (order.status === ORDER_STATUS.IN_PROGRESS || order.status === ORDER_STATUS.COMPLETED)) {
-      await this.telegram.answerCallbackQuery(callback.id, 'Замовлення вже прийнято в роботу!', true);
-      await this._syncClickedMessageMarkup(callback, order);
-      return;
-    }
-
     if (action === 'mgr_accept') {
+      if (order.status === ORDER_STATUS.IN_PROGRESS || order.status === ORDER_STATUS.COMPLETED) {
+        await this.telegram.answerCallbackQuery(callback.id, 'Замовлення вже прийнято в роботу!', true);
+        await this._syncClickedMessageMarkup(callback, order);
+        return;
+      }
+      if (!canTransition(order.status, ORDER_STATUS.IN_PROGRESS)) {
+        await this.telegram.answerCallbackQuery(callback.id, `Неможливо прийняти замовлення у статусі ${order.status}.`, true);
+        return;
+      }
       await this.telegram.answerCallbackQuery(callback.id, 'Прийнято в роботу (ПМ) ✅');
+    } else if (action === 'mgr_pay' && (isPaidOrBeyond(order.status) || order.status === ORDER_STATUS.CANCELLED || order.status === ORDER_STATUS.REFUNDED)) {
+      await this.telegram.answerCallbackQuery(callback.id, `Неможливо надіслати оплату у статусі ${order.status}.`, true);
+      return;
+    } else if (action === 'mgr_more_docs' && !canTransition(order.status, ORDER_STATUS.AWAITING_DOCS)) {
+      await this.telegram.answerCallbackQuery(callback.id, `Неможливо запросити файли у статусі ${order.status}.`, true);
+      return;
+    } else if (action === 'mgr_complete' && (order.status === ORDER_STATUS.COMPLETED || !canTransition(order.status, ORDER_STATUS.COMPLETED))) {
+      await this.telegram.answerCallbackQuery(callback.id, `Неможливо видати переклад у статусі ${order.status}.`, true);
+      return;
+    } else if (action === 'mgr_cancel' && (order.status === ORDER_STATUS.CANCELLED || !canTransition(order.status, ORDER_STATUS.CANCELLED))) {
+      await this.telegram.answerCallbackQuery(callback.id, `Неможливо скасувати замовлення у статусі ${order.status}.`, true);
+      return;
     } else {
       await this.telegram.answerCallbackQuery(callback.id);
     }
@@ -103,12 +158,16 @@ export class ManagerHandlers {
     const actorTag = fromAtlas && actorName ? ` (${actorName} · Atlas)` : '';
 
     if (action === 'mgr_pay') {
+      if (isPaidOrBeyond(order.status) || order.status === ORDER_STATUS.CANCELLED || order.status === ORDER_STATUS.REFUNDED) {
+        await this._syncClickedMessageMarkup(callback, order);
+        return order;
+      }
       const hasAmount = Number(order.amount || 0) > 0;
       const clientText = hasAmount
         ? `Посилання для оплати замовлення <b>#${order.orderId}</b> (${order.amount} ${order.currency}):`
         : 'Оформити та оплатити замовлення можна на сайті do-cu.me або через команду /new у цьому боті:';
       if (order.telegramUser?.id) {
-        await this.telegram.sendMessage(order.telegramUser.id, clientText, {
+        await this._safeNotifyClient(order.telegramUser.id, clientText, {
           replyMarkup: unpaidPaymentKeyboard(order),
         });
       }
@@ -134,12 +193,15 @@ export class ManagerHandlers {
         await this._syncClickedMessageMarkup(callback, order);
         return order;
       }
+      if (!canTransition(order.status, ORDER_STATUS.IN_PROGRESS)) {
+        return order;
+      }
       let updated = await this.orderService.transitionStatus(order.orderId, ORDER_STATUS.IN_PROGRESS);
       updated = await this._safeZohoUpsert(updated);
       await this._syncClickedMessageMarkup(callback, updated);
       await this.topicBridge.updateTopicStatus(updated, `✅ Замовлення прийнято в роботу (ПМ)${actorTag}.`, { skipAtlasSync: true });
       if (updated.telegramUser?.id) {
-        await this.telegram.sendMessage(
+        await this._safeNotifyClient(
           updated.telegramUser.id,
           `Ваші документи за замовленням <b>#${updated.orderId}</b> перевірено і передано в переклад!`
         );
@@ -154,6 +216,12 @@ export class ManagerHandlers {
     }
 
     if (action === 'mgr_more_docs') {
+      if (!canTransition(order.status, ORDER_STATUS.AWAITING_DOCS)) {
+        return order;
+      }
+      if (order.pendingInput === 'awaiting_result_file') {
+        await this.orderService.setPendingInput(order.orderId, null);
+      }
       let updated = await this.orderService.transitionStatus(order.orderId, ORDER_STATUS.AWAITING_DOCS);
       updated = await this._safeZohoUpsert(updated);
       await this._syncClickedMessageMarkup(callback, updated);
@@ -163,7 +231,7 @@ export class ManagerHandlers {
         { skipAtlasSync: true }
       );
       if (updated.telegramUser?.id) {
-        await this.telegram.sendMessage(
+        await this._safeNotifyClient(
           updated.telegramUser.id,
           `Менеджер уточнює файли за замовленням <b>#${updated.orderId}</b>. Завантажте додаткові документи сюди.`
         );
@@ -178,6 +246,9 @@ export class ManagerHandlers {
     }
 
     if (action === 'mgr_complete') {
+      if (order.status === ORDER_STATUS.COMPLETED || !canTransition(order.status, ORDER_STATUS.COMPLETED)) {
+        return order;
+      }
       const updated = await this.orderService.setPendingInput(order.orderId, 'awaiting_result_file');
       if (this.config.managerGroupId && targetThreadId) {
         await this.telegram.sendMessage(
@@ -190,12 +261,18 @@ export class ManagerHandlers {
     }
 
     if (action === 'mgr_cancel') {
+      if (order.status === ORDER_STATUS.CANCELLED || !canTransition(order.status, ORDER_STATUS.CANCELLED)) {
+        return order;
+      }
+      if (order.pendingInput === 'awaiting_result_file') {
+        await this.orderService.setPendingInput(order.orderId, null);
+      }
       let updated = await this.orderService.transitionStatus(order.orderId, ORDER_STATUS.CANCELLED);
       updated = await this._safeZohoUpsert(updated);
       await this._syncClickedMessageMarkup(callback, updated);
       await this.topicBridge.closeTopic(updated, { skipAtlasSync: true });
       if (updated.telegramUser?.id) {
-        await this.telegram.sendMessage(
+        await this._safeNotifyClient(
           updated.telegramUser.id,
           `Замовлення <b>#${updated.orderId}</b> скасовано. Якщо це помилка — зверніться на ${this.config.supportEmail || 'support@do-cu.me'}.`
         );

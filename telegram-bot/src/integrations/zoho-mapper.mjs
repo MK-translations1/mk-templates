@@ -94,9 +94,11 @@ function formatCartForOrderInfo(order) {
  * Last_Name = "DOCU #<orderId>" so managers can locate the topic immediately.
  */
 export function extractClientIdentity(order) {
+  const directPhone = String(order?.customer?.phone || '').trim().replace(/[^\d+]/g, '');
   const deliveryStr = String(order?.delivery || '').trim();
   const phoneMatch = deliveryStr.match(/(\+?\d[\d\s()-]{8,17}\d)/);
-  const phone = phoneMatch ? phoneMatch[1].replace(/[^\d+]/g, '') : '';
+  const deliveryPhone = phoneMatch ? phoneMatch[1].replace(/[^\d+]/g, '') : '';
+  const phone = directPhone || deliveryPhone;
 
   let deliveryFirst = '';
   let deliveryLast = '';
@@ -114,6 +116,8 @@ export function extractClientIdentity(order) {
   const tgFirst = String(order?.telegramUser?.firstName || '').trim();
   const tgLast = String(order?.telegramUser?.lastName || '').trim();
 
+  const isFallbackFirstName = !deliveryFirst && !tgFirst;
+  const isFallbackLastName = !deliveryLast && !tgLast;
   const firstName = trimLimit(deliveryFirst || tgFirst || 'Клієнт', 40);
   const lastName = trimLimit(deliveryLast || tgLast || `DOCU #${order?.orderId || 'NEW'}`, 80);
 
@@ -121,6 +125,8 @@ export function extractClientIdentity(order) {
     firstName,
     lastName,
     phone: phone ? trimLimit(phone, 50) : '',
+    isFallbackFirstName,
+    isFallbackLastName,
   };
 }
 

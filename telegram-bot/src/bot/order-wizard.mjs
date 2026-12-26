@@ -272,7 +272,7 @@ export class OrderWizard {
   async _confirmOrder(chatId, user, messageId) {
     const userId = Number(user.id);
     const draft = this.draftsByUser.get(userId);
-    if (!draft) return;
+    if (!draft || draft.confirming) return;
 
     const catalog = this.catalogService.getCatalog();
     const summary = calculateCartSummary(catalog, draft);
@@ -281,64 +281,70 @@ export class OrderWizard {
       return;
     }
 
-    const orderId = await this._generateUniqueOrderId();
-    const orderToken = generateToken();
-    const siteBase = String(this.config.siteBaseUrl || 'https://do-cu.me').replace(/\/+$/, '');
-    const botPublicBase = String(this.config.webappBaseUrl || '').replace(/\/+$/, '');
-    const paymentUrl =
-      this.config.wayforpay?.enabled && botPublicBase
-        ? `${botPublicBase}/pay/${orderToken}`
-        : `${siteBase}/pay/${orderToken}`;
-    const items = buildOrderItemsFromDraft(catalog, draft);
+    draft.confirming = true;
+    try {
+      const orderId = await this._generateUniqueOrderId();
+      const orderToken = generateToken();
+      const siteBase = String(this.config.siteBaseUrl || 'https://do-cu.me').replace(/\/+$/, '');
+      const botPublicBase = String(this.config.webappBaseUrl || '').replace(/\/+$/, '');
+      const paymentUrl =
+        this.config.wayforpay?.enabled && botPublicBase
+          ? `${botPublicBase}/pay/${orderToken}`
+          : `${siteBase}/pay/${orderToken}`;
+      const items = buildOrderItemsFromDraft(catalog, draft);
 
-    await this.orderService.handleOrderCreated({
-      event: 'order.created',
-      event_id: `wiz_${orderId}_${Date.now()}`,
-      order_id: orderId,
-      order_token: orderToken,
-      status: 'awaiting_payment',
-      customer: {
-        email: draft.email,
-        consent_accepted: true,
-        consent_at: new Date().toISOString(),
-      },
-      amount: summary.totalAmount,
-      currency: summary.currency,
-      order_url: `${siteBase}/order/${orderToken}`,
-      payment_url: paymentUrl,
-      items,
-    });
+      await this.orderService.handleOrderCreated({
+        event: 'order.created',
+        event_id: `wiz_${orderId}_${Date.now()}`,
+        order_id: orderId,
+        order_token: orderToken,
+        status: 'awaiting_payment',
+        customer: {
+          email: draft.email,
+          consent_accepted: true,
+          consent_at: new Date().toISOString(),
+        },
+        amount: summary.totalAmount,
+        currency: summary.currency,
+        order_url: null,
+        payment_url: paymentUrl,
+        items,
+      });
 
-    let bound = await this.orderService.bindTelegramUser(orderId, user);
+      let bound = await this.orderService.bindTelegramUser(orderId, user);
 
-    if (this.zoho) {
-      try {
-        const zohoRes = await this.zoho.upsertOrder(bound);
-        if (zohoRes?.recordId) {
-          bound = await this.orderService.setZohoRecordId(bound.orderId, zohoRes.recordId, zohoRes.contactId || null);
+      if (this.zoho) {
+        try {
+          const zohoRes = await this.zoho.upsertOrder(bound);
+          if (zohoRes?.recordId) {
+            bound = await this.orderService.setZohoRecordId(bound.orderId, zohoRes.recordId, zohoRes.contactId || null);
+          }
+        } catch (err) {
+          console.warn('[zoho] wizard upsertOrder failed:', err?.message || err);
         }
-      } catch (err) {
-        console.warn('[zoho] wizard upsertOrder failed:', err?.message || err);
       }
+
+      await this.topicBridge.ensureOrderTopic(bound, { forceRefresh: true });
+
+      this.draftsByUser.delete(userId);
+
+      const rows = [
+        [{ text: `💳 Оплатити зараз (${bound.amount} ${bound.currency})`, url: bound.paymentUrl, style: 'success' }],
+        [{ text: '💬 Поставити питання менеджеру', callback_data: `ask_mgr:${bound.orderId}`, style: 'primary' }],
+      ];
+      if (this.config.enableTestPaymentButton) {
+        rows.push([{ text: '🧪 Тестова оплата (симуляція)', callback_data: `wiz:test_pay:${bound.orderId}` }]);
+      }
+
+      await this.telegram.sendMessage(
+        chatId,
+        `✅ Замовлення <b>#${bound.orderId}</b> створено!\n\nСума до сплати: <b>${bound.amount} ${bound.currency}</b>\nEmail: ${escapeHtml(bound.customer.email)}\n\nОберіть дію нижче:`,
+        { replyMarkup: { inline_keyboard: rows } }
+      );
+    } catch (err) {
+      draft.confirming = false;
+      throw err;
     }
-
-    await this.topicBridge.ensureOrderTopic(bound, { forceRefresh: true });
-
-    this.draftsByUser.delete(userId);
-
-    const rows = [
-      [{ text: `💳 Оплатити зараз (${bound.amount} ${bound.currency})`, url: bound.paymentUrl, style: 'success' }],
-      [{ text: '💬 Поставити питання менеджеру', callback_data: `ask_mgr:${bound.orderId}`, style: 'primary' }],
-    ];
-    if (this.config.enableTestPaymentButton) {
-      rows.push([{ text: '🧪 Тестова оплата (симуляція)', callback_data: `wiz:test_pay:${bound.orderId}` }]);
-    }
-
-    await this.telegram.sendMessage(
-      chatId,
-      `✅ Замовлення <b>#${bound.orderId}</b> створено!\n\nСума до сплати: <b>${bound.amount} ${bound.currency}</b>\nEmail: ${escapeHtml(bound.customer.email)}\n\nОберіть дію нижче:`,
-      { replyMarkup: { inline_keyboard: rows } }
-    );
   }
 
   async _handleTestPayment(chatId, user, orderId) {

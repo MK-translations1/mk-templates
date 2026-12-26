@@ -44,6 +44,19 @@ function extractAttachment(message) {
   return null;
 }
 
+function hasOtherMedia(message) {
+  return Boolean(
+    message.voice ||
+      message.video ||
+      message.audio ||
+      message.video_note ||
+      message.sticker ||
+      message.animation ||
+      message.contact ||
+      message.location
+  );
+}
+
 /**
  * Handles all client private chat commands, deep-links, document uploads,
  * album deduplication, NZ/PB delivery collection, and Zoho CRM sync.
@@ -61,6 +74,7 @@ export class ClientHandlers {
 
     this.awaitingEmailByUser = new Set();
     this.ackedMediaGroups = new Set();
+    this._checklistLocks = new Map();
 
     this.orderWizard = new OrderWizard({
       catalogService: this.catalogService,
@@ -119,25 +133,48 @@ export class ClientHandlers {
     }
   }
 
-  async _sendOrUpdateChecklist(chatId, userId, order, preferEdit = false) {
-    const orders = await this.orderService.listUserOrders(userId);
-    const text = formatAskDocsMessage(order, { webappBaseUrl: this.config.webappBaseUrl });
-    const replyMarkup = awaitingDocsKeyboard(order, orders.length, { webappBaseUrl: this.config.webappBaseUrl });
-
-    if (preferEdit && order.checklistMessageId && this.telegram.editMessageText) {
-      try {
-        await this.telegram.editMessageText(chatId, order.checklistMessageId, text, { replyMarkup });
-        return order;
-      } catch {
-        // Fallback to sending a fresh checklist message if edit fails
+  async _withChecklistLock(orderId, fn) {
+    const key = String(orderId || '__global__');
+    const prev = this._checklistLocks.get(key) || Promise.resolve();
+    let release;
+    const next = new Promise((resolve) => {
+      release = resolve;
+    });
+    const queued = prev.then(() => next);
+    this._checklistLocks.set(key, queued);
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this._checklistLocks.get(key) === queued) {
+        this._checklistLocks.delete(key);
       }
     }
+  }
 
-    const sent = await this.telegram.sendMessage(chatId, text, { replyMarkup });
-    if (sent?.message_id) {
-      return this.orderService.setChecklistMessageId(order.orderId, sent.message_id);
-    }
-    return order;
+  async _sendOrUpdateChecklist(chatId, userId, order, preferEdit = false) {
+    return this._withChecklistLock(order.orderId, async () => {
+      const fresh = (await this.orderService.getOrderById(order.orderId)) || order;
+      const orders = await this.orderService.listUserOrders(userId);
+      const text = formatAskDocsMessage(fresh, { webappBaseUrl: this.config.webappBaseUrl });
+      const replyMarkup = awaitingDocsKeyboard(fresh, orders.length, { webappBaseUrl: this.config.webappBaseUrl });
+
+      if (preferEdit && fresh.checklistMessageId && this.telegram.editMessageText) {
+        try {
+          await this.telegram.editMessageText(chatId, fresh.checklistMessageId, text, { replyMarkup });
+          return fresh;
+        } catch {
+          // Fallback to sending a fresh checklist message if edit fails
+        }
+      }
+
+      const sent = await this.telegram.sendMessage(chatId, text, { replyMarkup });
+      if (sent?.message_id) {
+        return this.orderService.setChecklistMessageId(fresh.orderId, sent.message_id);
+      }
+      return fresh;
+    });
   }
 
   async handleMessage(message) {
@@ -157,13 +194,81 @@ export class ClientHandlers {
       return;
     }
 
+    if (text.startsWith('/')) {
+      await this._handleCommand(chatId, user, text.split(/\s+/)[0].split('@')[0].toLowerCase());
+      return;
+    }
+
     const attachment = extractAttachment(message);
     if (attachment) {
       await this._handleAttachment(chatId, user, message, attachment);
       return;
     }
 
+    if (hasOtherMedia(message)) {
+      await this._handleOtherMedia(chatId, user, message);
+      return;
+    }
+
     await this._handleText(chatId, user, message, text);
+  }
+
+  async _handleCommand(chatId, user, cmd) {
+    if (cmd === '/orders') {
+      const orders = await this.orderService.listUserOrders(user.id);
+      if (orders.length === 0) {
+        await this.telegram.sendMessage(chatId, 'У вас поки немає замовлень. Ви можете оформити нове командою /new.', {
+          replyMarkup: welcomeMenuKeyboard(0),
+        });
+        return;
+      }
+      await this.telegram.sendMessage(chatId, 'Ваші замовлення:', {
+        replyMarkup: orderPickerKeyboard(orders),
+      });
+      return;
+    }
+
+    if (cmd === '/status') {
+      const active = await this.orderService.getActiveOrder(user.id);
+      if (!active) {
+        await this.telegram.sendMessage(chatId, 'Активного замовлення не знайдено. Оберіть /orders або /new.', {
+          replyMarkup: welcomeMenuKeyboard(0),
+        });
+        return;
+      }
+      await this._showOrderEntryState(chatId, user, active);
+      return;
+    }
+
+    await this.telegram.sendMessage(
+      chatId,
+      'Доступні команди:\n/new — оформити нове замовлення\n/orders — мої замовлення\n/status — статус активного замовлення\n/start — головне меню'
+    );
+  }
+
+  async _handleOtherMedia(chatId, user, message) {
+    const order = await this.orderService.getActiveOrder(user.id);
+    if (!order) {
+      await this.telegram.sendMessage(
+        chatId,
+        'Спочатку оберіть замовлення (/orders), введіть Email із сайту або почніть нове (/new).'
+      );
+      return;
+    }
+    if (order.status === ORDER_STATUS.AWAITING_PAYMENT) {
+      await this.telegram.sendMessage(chatId, formatUnpaidPrompt(order), {
+        replyMarkup: unpaidPaymentKeyboard(order),
+      });
+      return;
+    }
+    if (this._isAcceptingOrderDocuments(order.status)) {
+      await this.telegram.sendMessage(
+        chatId,
+        'Будь ласка, надішліть документ у вигляді <b>фото</b> або файлу <b>PDF / DOCX / JPG</b> (голосові/відео не додаються до архіву перекладу).'
+      );
+      return;
+    }
+    await this.topicBridge.relayClientToManager(order, message);
   }
 
   async handleCallbackQuery(callback) {
@@ -212,6 +317,7 @@ export class ClientHandlers {
       return;
     }
     if (data.startsWith('add_comment:')) {
+      this.orderWizard.clearDraft(userId);
       const orderId = data.slice('add_comment:'.length);
       const existing = await this.orderService.getOrderById(orderId);
       if (!existing || !this._isAcceptingOrderDocuments(existing.status)) return;
@@ -223,6 +329,7 @@ export class ClientHandlers {
       return;
     }
     if (data.startsWith('delivery_pickup:')) {
+      this.orderWizard.clearDraft(userId);
       const orderId = data.slice('delivery_pickup:'.length);
       const existing = await this.orderService.getOrderById(orderId);
       if (!existing || !this._isAcceptingOrderDocuments(existing.status)) return;
@@ -231,6 +338,7 @@ export class ClientHandlers {
       return;
     }
     if (data.startsWith('delivery_later:')) {
+      this.orderWizard.clearDraft(userId);
       const orderId = data.slice('delivery_later:'.length);
       const existing = await this.orderService.getOrderById(orderId);
       if (!existing || !this._isAcceptingOrderDocuments(existing.status)) return;
@@ -239,6 +347,7 @@ export class ClientHandlers {
       return;
     }
     if (data.startsWith('ask_mgr:')) {
+      this.orderWizard.clearDraft(userId);
       const orderId = data.slice('ask_mgr:'.length);
       let order = await this.orderService.getOrderById(orderId);
       if (order) {
@@ -266,6 +375,7 @@ export class ClientHandlers {
       return;
     }
     if (data.startsWith('select_order:')) {
+      this.orderWizard.clearDraft(userId);
       const orderId = data.slice('select_order:'.length);
       const order = await this.orderService.setActiveOrder(userId, orderId);
       await this._showOrderEntryState(chatId, { id: userId }, order);
@@ -274,11 +384,12 @@ export class ClientHandlers {
 
   async _handleStart(chatId, user, payload) {
     this.awaitingEmailByUser.delete(Number(user.id));
+    this.orderWizard.clearDraft(user.id);
 
     if (payload.startsWith('paid_')) {
       const token = payload.slice(5);
       let order = await this.orderService.getOrderByToken(token);
-      if (!order || !isPaidOrBeyond(order.status)) {
+      if (!order || (!isPaidOrBeyond(order.status) && order.status !== ORDER_STATUS.CANCELLED && order.status !== ORDER_STATUS.REFUNDED)) {
         // Tell client politely if polling is needed
         if (this.orderService.siteClient) {
           await this.telegram.sendMessage(chatId, 'Перевіряємо оплату замовлення…');
@@ -286,6 +397,13 @@ export class ClientHandlers {
       }
       const res = await this.orderService.resolveOrderForPaidEntry(token);
       if (!res.allowed) {
+        if (res.status === 'cancelled' && res.order) {
+          await this.telegram.sendMessage(
+            chatId,
+            `Замовлення <b>#${res.order.orderId}</b> скасовано / оформлено повернення. Якщо це помилка — зверніться на ${this.config.supportEmail || 'support@do-cu.me'}.`
+          );
+          return;
+        }
         if (res.order) {
           const bound = await this._safeBindOrder(chatId, res.order.orderId, user);
           if (!bound) return;
@@ -406,7 +524,16 @@ export class ClientHandlers {
     const activeOrder = await this.orderService.getActiveOrder(user.id);
 
     if (activeOrder?.pendingInput === 'delivery' && text && !text.startsWith('/')) {
-      const updated = await this.orderService.setDeliveryInfo(activeOrder.orderId, text);
+      const cleaned = text.trim();
+      if (cleaned.length < 8 || /^\s*[^0-9]*\?\s*$/.test(cleaned)) {
+        await this.telegram.sendMessage(
+          chatId,
+          'Будь ласка, вкажіть повні дані для доставки Новою Поштою (місто, № відділення/поштомату, ПІБ, телефон) або оберіть варіант кнопкою нижче:',
+          { replyMarkup: deliveryChoiceKeyboard(activeOrder.orderId) }
+        );
+        return;
+      }
+      const updated = await this.orderService.setDeliveryInfo(activeOrder.orderId, cleaned);
       await this._finalizeDocsSubmission(chatId, updated);
       return;
     }
@@ -495,6 +622,9 @@ export class ClientHandlers {
 
     const mediaGroupKey = message.media_group_id ? `${updated.orderId}:${message.media_group_id}` : null;
     if (mediaGroupKey && this.ackedMediaGroups.has(mediaGroupKey)) {
+      if (updated.checklistMessageId) {
+        await this._sendOrUpdateChecklist(chatId, user.id, updated, true);
+      }
       return;
     }
     if (mediaGroupKey) {

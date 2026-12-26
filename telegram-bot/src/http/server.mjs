@@ -8,7 +8,7 @@ import {
   renderWayForPayCheckoutPage,
   verifyCallbackSignature,
 } from '../integrations/wayforpay.mjs';
-import { isPaidOrBeyond } from '../domain/order-states.mjs';
+import { isPaidOrBeyond, ORDER_STATUS } from '../domain/order-states.mjs';
 
 const MAX_JSON_BYTES = 1024 * 1024; // 1 MB
 
@@ -96,6 +96,10 @@ export function createHttpServer({ config, store, siteWebhookHandler, botRouter,
         }
         const botUsername = String(config.telegramBotUsername || 'docu_me_bot').replace(/^@/, '');
         const paidBotUrl = `https://t.me/${botUsername}?start=paid_${order.orderToken}`;
+        if (order.status === ORDER_STATUS.CANCELLED || order.status === ORDER_STATUS.REFUNDED) {
+          sendHtml(res, 410, '<h1>Замовлення скасовано</h1>');
+          return;
+        }
         if (isPaidOrBeyond(order.status)) {
           res.writeHead(302, { Location: paidBotUrl });
           res.end();
@@ -187,19 +191,49 @@ export function createHttpServer({ config, store, siteWebhookHandler, botRouter,
                 sendJson(res, 400, { ok: false, error: 'WayForPay amount or currency mismatch' });
                 return;
               }
-              const paidTs = Number(payload.processingDate) || Math.floor(Date.now() / 1000);
-              await siteWebhookHandler.handleEvent('order-paid', {
-                event: 'order.paid',
-                event_id: `wfp_${payload.orderReference}_${payload.authCode || 'ok'}`,
+              const incomingPayId = `wfp_${payload.authCode || payload.orderReference}`;
+              if (isPaidOrBeyond(order.status) && order.paymentId && order.paymentId !== incomingPayId) {
+                console.warn('[wayforpay] duplicate approved payment with different paymentId', { orderId, existing: order.paymentId, incoming: incomingPayId });
+                try {
+                  await siteWebhookHandler.topicBridge?.updateTopicStatus(
+                    order,
+                    `⚠️ <b>Повторна оплата WayForPay!</b>\nНовий платіж: <code>${incomingPayId}</code> (${paidAmount} ${paidCurrency || expectedCurrency}). Попередній: <code>${order.paymentId}</code>.`
+                  );
+                } catch (err) {
+                  console.warn('[wayforpay] duplicate payment alert failed:', err?.message || err);
+                }
+              } else {
+                const paidTs = Number(payload.processingDate) || Math.floor(Date.now() / 1000);
+                await siteWebhookHandler.handleEvent('order-paid', {
+                  event: 'order.paid',
+                  event_id: `wfp_${payload.orderReference}_${payload.authCode || 'ok'}`,
+                  order_id: order.orderId,
+                  order_token: order.orderToken,
+                  status: 'paid',
+                  payment_id: incomingPayId,
+                  paid_at: new Date(paidTs * 1000).toISOString(),
+                  amount: paidAmount,
+                  currency: paidCurrency || expectedCurrency,
+                });
+              }
+            }
+          } else if (payload.transactionStatus === 'Refunded' || payload.transactionStatus === 'Voided') {
+            const orderId = extractOrderIdFromReference(payload.orderReference);
+            const order =
+              (siteWebhookHandler?.orderService?.getOrderById &&
+                (await siteWebhookHandler.orderService.getOrderById(orderId))) ||
+              (store?.getById ? await store.getById(orderId) : null);
+            if (order) {
+              await siteWebhookHandler.handleEvent('order-cancelled', {
+                event: 'order.cancelled',
+                event_id: `wfp_refund_${payload.orderReference}_${payload.authCode || payload.transactionStatus}`,
                 order_id: order.orderId,
                 order_token: order.orderToken,
-                status: 'paid',
-                payment_id: `wfp_${payload.authCode || payload.orderReference}`,
-                paid_at: new Date(paidTs * 1000).toISOString(),
-                amount: paidAmount,
-                currency: paidCurrency || expectedCurrency,
+                status: 'refunded',
               });
             }
+          } else if (payload.transactionStatus === 'Declined' || payload.transactionStatus === 'Expired') {
+            console.info('[wayforpay] non-approved status:', payload.transactionStatus, payload.orderReference);
           }
           sendJson(res, 200, buildCallbackAck(config.wayforpay.secretKey, payload.orderReference));
           return;

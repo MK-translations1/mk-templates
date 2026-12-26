@@ -84,7 +84,13 @@ export class TopicBridge {
   }
 
   async closeTopic(order, { skipAtlasSync = false } = {}) {
-    if (!this.isGroupConfigured() || !order?.topicId) return;
+    if (!order) return;
+    if (!this.isGroupConfigured() || !order.topicId) {
+      if (!skipAtlasSync && this.atlasBridge?.isConfigured?.()) {
+        await this.atlasBridge.syncOrderCard(order, { eventType: 'status_updated' });
+      }
+      return;
+    }
     try {
       await this.updateTopicStatus(order, null, { skipAtlasSync });
       await this.telegram.closeForumTopic(this.managerGroupId, order.topicId);
@@ -95,12 +101,36 @@ export class TopicBridge {
 
   async relayClientToManager(order, message) {
     if (!order || !message) return null;
-    await this.atlasBridge?.syncClientMessage(order, message);
-    if (!this.isGroupConfigured()) return null;
+    if (!this.isGroupConfigured()) {
+      await this.atlasBridge?.syncClientMessage(order, message);
+      return null;
+    }
     const topicId = await this.ensureOrderTopic(order);
-    return this.telegram.copyMessage(this.managerGroupId, message.chat.id, message.message_id, {
-      message_thread_id: topicId,
-    });
+    const isClosedState = order.status === 'COMPLETED' || order.status === 'CANCELLED' || order.status === 'REFUNDED';
+    if (isClosedState && this.telegram.reopenForumTopic) {
+      try {
+        await this.telegram.reopenForumTopic(this.managerGroupId, topicId);
+      } catch {
+        // Ignore if topic is already open
+      }
+    }
+    let copied;
+    try {
+      copied = await this.telegram.copyMessage(this.managerGroupId, message.chat.id, message.message_id, {
+        message_thread_id: topicId,
+      });
+    } catch (err) {
+      if (/TOPIC_CLOSED/i.test(String(err?.message || '')) && this.telegram.reopenForumTopic) {
+        await this.telegram.reopenForumTopic(this.managerGroupId, topicId).catch(() => {});
+        copied = await this.telegram.copyMessage(this.managerGroupId, message.chat.id, message.message_id, {
+          message_thread_id: topicId,
+        });
+      } else {
+        throw err;
+      }
+    }
+    await this.atlasBridge?.syncClientMessage(order, message);
+    return copied;
   }
 
   async relayManagerToClient(order, message) {

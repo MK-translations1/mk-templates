@@ -304,18 +304,20 @@ test('ManagerHandlers.executeManagerAction logs manager actions as direction out
   };
 
   const mh = new ManagerHandlers({ telegram, orderService, topicBridge, zoho, atlasBridge, config: { managerGroupId: -1001 } });
+  status = ORDER_STATUS.AWAITING_PAYMENT;
+  await mh.executeManagerAction('DC-303', 'mgr_pay', { fromAtlas: true, actorName: 'Анна' });
+  status = ORDER_STATUS.DOCS_RECEIVED;
   await mh.executeManagerAction('DC-303', 'mgr_accept', { fromAtlas: true, actorName: 'Оля' });
   await mh.executeManagerAction('DC-303', 'mgr_more_docs', { fromAtlas: false, actorName: 'Іван' });
-  await mh.executeManagerAction('DC-303', 'mgr_pay', { fromAtlas: true, actorName: 'Анна' });
   await mh.executeManagerAction('DC-303', 'mgr_cancel', { fromAtlas: true, actorName: 'Петро' });
 
   assert.equal(syncCalls.length, 4);
   for (const call of syncCalls) {
     assert.equal(call.direction, 'out');
   }
-  assert.equal(syncCalls[0].author, 'Оля');
-  assert.equal(syncCalls[1].author, 'Іван');
-  assert.equal(syncCalls[2].author, 'Анна');
+  assert.equal(syncCalls[0].author, 'Анна');
+  assert.equal(syncCalls[1].author, 'Оля');
+  assert.equal(syncCalls[2].author, 'Іван');
   assert.equal(syncCalls[3].author, 'Петро');
 });
 

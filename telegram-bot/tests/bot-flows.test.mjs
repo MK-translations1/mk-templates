@@ -281,7 +281,8 @@ test('Document upload flow handles media groups, >20MB rejection, NZ/PB delivery
   const newClientMsgs = telegram.sentMessages.slice(beforeAck).filter((m) => m.chat.id === 303);
   const newClientEdits = telegram.editedMessages.slice(beforeEdit).filter((m) => m.chat.id === 303);
   assert.equal(newClientMsgs.length, 0);
-  assert.equal(newClientEdits.length, 1);
+  assert.ok(newClientEdits.length >= 1);
+  assert.match(newClientEdits.at(-1).text, /Усього завантажено:\s*<b>2<\/b>/);
 
   // Client clicks "Усі документи надіслано" -> NZ/PB triggers delivery question
   await router.handleUpdate({

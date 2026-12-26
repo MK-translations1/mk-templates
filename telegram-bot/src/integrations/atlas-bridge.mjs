@@ -269,6 +269,7 @@ export class AtlasBridge {
     zohoUrlTemplate = '',
     fetchImpl = fetch,
     logger = console,
+    timeoutMs = 8000,
   } = {}) {
     const trimmed = String(ingestUrl || '').trim().replace(/\/+$/, '');
     this.ingestUrl = trimmed ? (trimmed.endsWith('/ingest/docume') ? trimmed : `${trimmed}/ingest/docume`) : '';
@@ -277,6 +278,8 @@ export class AtlasBridge {
     this.zohoUrlTemplate = String(zohoUrlTemplate || '').trim();
     this.fetch = fetchImpl;
     this.logger = logger;
+    this.timeoutMs = Number(timeoutMs ?? 8000);
+    this._eventSeq = 0;
   }
 
   isConfigured() {
@@ -305,6 +308,9 @@ export class AtlasBridge {
           Authorization: `Bearer ${this.ingestSecret}`,
         },
         body: JSON.stringify(payload),
+        ...(this.timeoutMs > 0 && typeof AbortSignal?.timeout === 'function'
+          ? { signal: AbortSignal.timeout(this.timeoutMs) }
+          : {}),
       });
       if (!res.ok) {
         const text = await res.text().catch(() => '');
@@ -324,7 +330,7 @@ export class AtlasBridge {
     const externalMsgId =
       eventType === 'backfill'
         ? `docu:${order.orderId}:card`
-        : `docu:${order.orderId}:event:${eventType}:${ts}`;
+        : `docu:${order.orderId}:event:${eventType}:${Date.now()}:${++this._eventSeq}`;
     return this.syncEvent({
       ...this._basePayload(order),
       externalMsgId,

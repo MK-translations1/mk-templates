@@ -67,9 +67,10 @@ export class SiteWebhookHandler {
 
     // 2. Always ensure manager topic exists even if client hasn't opened the bot yet (stale guard)
     if (this.topicBridge) {
-      await this.topicBridge.ensureOrderTopic(order, { forceRefresh: true });
+      const willPostNote = res.newlyPaid || !hadTopicBefore;
+      await this.topicBridge.ensureOrderTopic(order, { forceRefresh: !willPostNote });
       order = (await this.orderService.getOrderById(order.orderId)) || order;
-      if (res.newlyPaid || !hadTopicBefore) {
+      if (willPostNote) {
         await this.topicBridge.updateTopicStatus(
           order,
           order.telegramUser?.id
@@ -116,23 +117,25 @@ export class SiteWebhookHandler {
 
   async _onOrderUpdated(payload) {
     const res = await this.orderService.handleOrderUpdated(payload, { deferMarkProcessed: true });
-    if (!res.duplicate && res.order) {
+    if (!res.duplicate && res.order && !res.ignored) {
       if (this.zoho && res.order.zohoRecordId) {
         await this._safeZohoUpsert(res.order);
       }
       if (res.order.topicId && this.topicBridge) {
         await this.topicBridge.updateTopicStatus(res.order, `🔄 <b>Замовлення оновлено із сайту:</b>\n\n${formatManagerCard(res.order)}`);
-      }
-      if (payload.event_id) {
-        await this.orderService.markEventProcessed(payload.event_id);
+      } else if (this.topicBridge?.atlasBridge?.isConfigured?.()) {
+        await this.topicBridge.atlasBridge.syncOrderCard(res.order, { eventType: 'order_updated' });
       }
     }
-    return { ok: true, duplicate: res.duplicate, orderId: res.order?.orderId };
+    if (!res.duplicate && payload.event_id) {
+      await this.orderService.markEventProcessed(payload.event_id);
+    }
+    return { ok: true, duplicate: res.duplicate, ignored: Boolean(res.ignored), orderId: res.order?.orderId };
   }
 
   async _onOrderCancelled(payload) {
     const res = await this.orderService.handleOrderCancelled(payload, { deferMarkProcessed: true });
-    if (!res.duplicate && res.order) {
+    if (!res.duplicate && res.order && !res.ignored) {
       if (this.zoho && res.order.zohoRecordId) {
         await this._safeZohoUpsert(res.order);
       }
@@ -149,10 +152,10 @@ export class SiteWebhookHandler {
           console.warn(`[webhook][telegram] cancel notice failed for ${res.order.orderId}:`, err?.message || err);
         }
       }
-      if (payload.event_id) {
-        await this.orderService.markEventProcessed(payload.event_id);
-      }
     }
-    return { ok: true, duplicate: res.duplicate, orderId: res.order?.orderId || null };
+    if (!res.duplicate && payload.event_id) {
+      await this.orderService.markEventProcessed(payload.event_id);
+    }
+    return { ok: true, duplicate: res.duplicate, ignored: Boolean(res.ignored), orderId: res.order?.orderId || null };
   }
 }

@@ -293,5 +293,5 @@ test('OrderWizard uses bot /pay/:token when WayForPay is enabled', async () => {
   const orders = await orderService.listUserOrders(4444);
   assert.equal(orders.length, 1);
   assert.match(orders[0].paymentUrl, /^https:\/\/docu\.mk-group\.duckdns\.org\/pay\//);
-  assert.match(orders[0].orderUrl, /^https:\/\/do-cu\.me\/order\//);
+  assert.equal(orders[0].orderUrl, null);
 });

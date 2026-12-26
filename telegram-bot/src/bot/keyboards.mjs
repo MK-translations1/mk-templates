@@ -13,8 +13,10 @@ export function welcomeMenuKeyboard(userOrdersCount = 0) {
 export function managerConsultKeyboard(order, userOrdersCount = 1) {
   const rows = [
     [{ text: '💳 Оплатити зараз', url: order.paymentUrl, style: 'success' }],
-    [{ text: '📄 Моє замовлення на сайті', url: order.orderUrl, style: 'primary' }],
   ];
+  if (order.orderUrl) {
+    rows.push([{ text: '📄 Моє замовлення на сайті', url: order.orderUrl, style: 'primary' }]);
+  }
   if (userOrdersCount > 1) {
     rows.push([{ text: '📋 Мої замовлення', callback_data: 'pick_order_menu' }]);
   }
@@ -88,8 +90,10 @@ export function deliveryChoiceKeyboard(orderId) {
 export function inProgressKeyboard(order, userOrdersCount = 1) {
   const rows = [
     [{ text: '💬 Написати менеджеру', callback_data: `ask_mgr:${order.orderId}`, style: 'primary' }],
-    [{ text: '📄 Статус замовлення', url: order.orderUrl }],
   ];
+  if (order.orderUrl) {
+    rows.push([{ text: '📄 Статус замовлення', url: order.orderUrl }]);
+  }
   if (userOrdersCount > 1) {
     rows.push([{ text: '📋 Мої замовлення', callback_data: 'pick_order_menu' }]);
   }

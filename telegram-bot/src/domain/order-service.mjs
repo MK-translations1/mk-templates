@@ -115,12 +115,17 @@ export class OrderService {
       status: initialStatus,
       customer: {
         email: payload.customer?.email || '',
+        ...(payload.customer?.phone ? { phone: String(payload.customer.phone).trim() } : {}),
+        ...(payload.customer?.name ? { name: String(payload.customer.name).trim() } : {}),
         consentAccepted: Boolean(payload.customer?.consent_accepted),
         consentAt: payload.customer?.consent_at || null,
       },
       amount: Number(payload.amount || 0),
       currency: payload.currency || 'UAH',
-      orderUrl: payload.order_url || `${this.siteBaseUrl}/order/${payload.order_token}`,
+      orderUrl:
+        payload.order_url === null
+          ? null
+          : payload.order_url || `${this.siteBaseUrl}/order/${payload.order_token}`,
       paymentUrl: payload.payment_url || `${this.siteBaseUrl}/pay/${payload.order_token}`,
       zohoRecordId: payload.zoho_record_id || null,
       paymentId: payload.payment_id || null,
@@ -219,9 +224,19 @@ export class OrderService {
         return this.handleOrderCreated(payload);
       }
 
+      if (isPaidOrBeyond(order.status) || order.status === ORDER_STATUS.CANCELLED || order.status === ORDER_STATUS.REFUNDED) {
+        if (!deferMarkProcessed) {
+          await this.store.markEventProcessed(payload.event_id);
+        }
+        return { order, duplicate: false, ignored: true };
+      }
+
       if (payload.amount !== undefined) order.amount = Number(payload.amount);
       if (payload.currency) order.currency = payload.currency;
       if (payload.payment_url) order.paymentUrl = payload.payment_url;
+      if (payload.customer?.phone) {
+        order.customer = { ...(order.customer || {}), phone: String(payload.customer.phone).trim() };
+      }
       if (Array.isArray(payload.items)) order.items = normalizeItems(payload.items);
       order.updatedAt = new Date().toISOString();
 
@@ -229,7 +244,7 @@ export class OrderService {
       if (!deferMarkProcessed) {
         await this.store.markEventProcessed(payload.event_id);
       }
-      return { order: saved, duplicate: false };
+      return { order: saved, duplicate: false, ignored: false };
     });
   }
 
@@ -255,14 +270,22 @@ export class OrderService {
       }
       const previousStatus = order.status;
       const next = normalizeSiteStatus(payload.status || 'cancelled');
-      order.status = next === ORDER_STATUS.REFUNDED ? ORDER_STATUS.REFUNDED : ORDER_STATUS.CANCELLED;
+      const targetStatus = next === ORDER_STATUS.REFUNDED ? ORDER_STATUS.REFUNDED : ORDER_STATUS.CANCELLED;
+      if (!canTransition(order.status, targetStatus)) {
+        if (!deferMarkProcessed) {
+          await this.store.markEventProcessed(payload.event_id);
+        }
+        return { order, duplicate: false, ignored: true, previousStatus };
+      }
+      order.status = targetStatus;
+      order.pendingInput = null;
       order.updatedAt = new Date().toISOString();
 
       const saved = await this.store.saveOrder(order);
       if (!deferMarkProcessed) {
         await this.store.markEventProcessed(payload.event_id);
       }
-      return { order: saved, duplicate: false, previousStatus };
+      return { order: saved, duplicate: false, ignored: false, previousStatus };
     });
   }
 
@@ -275,6 +298,9 @@ export class OrderService {
     if (order && isPaidOrBeyond(order.status)) {
       return { status: 'ok', allowed: true, order, fetchedFromSite: false };
     }
+    if (order && (order.status === ORDER_STATUS.CANCELLED || order.status === ORDER_STATUS.REFUNDED)) {
+      return { status: 'cancelled', allowed: false, order, fetchedFromSite: false };
+    }
 
     let fetchedFromSite = false;
     if (this.siteClient) {
@@ -286,7 +312,12 @@ export class OrderService {
           if (!order) {
             order = (await this.handleOrderCreated({ ...remote, event_id: null })).order;
           }
-          if (normalizeSiteStatus(remote.status) === ORDER_STATUS.PAID) {
+          const remoteStatus = normalizeSiteStatus(remote.status);
+          if (remoteStatus === ORDER_STATUS.CANCELLED || remoteStatus === ORDER_STATUS.REFUNDED) {
+            const cancelledRes = await this.handleOrderCancelled({ ...remote, event_id: null });
+            return { status: 'cancelled', allowed: false, order: cancelledRes.order || order, fetchedFromSite: true };
+          }
+          if (remoteStatus === ORDER_STATUS.PAID) {
             const paidRes = await this.handleOrderPaid({ ...remote, event_id: null });
             return { status: 'ok', allowed: true, order: paidRes.order, fetchedFromSite: true };
           }

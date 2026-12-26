@@ -151,6 +151,13 @@ export class TelegramClient {
     });
   }
 
+  reopenForumTopic(chatId, messageThreadId) {
+    return this.callApi('reopenForumTopic', {
+      chat_id: chatId,
+      message_thread_id: messageThreadId,
+    });
+  }
+
   getFile(fileId) {
     return this.callApi('getFile', { file_id: fileId });
   }
